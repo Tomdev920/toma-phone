@@ -153,7 +153,7 @@ object DirectActions {
             cal.add(Calendar.HOUR_OF_DAY, 1)
         }
         val begin = cal.timeInMillis
-        val i = Intent(CalendarContract.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).apply {
+        val i = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).apply {
             putExtra(CalendarContract.Events.TITLE, title)
             putExtra(CalendarContract.Events.DESCRIPTION, "من تومة")
             putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin)
@@ -287,7 +287,7 @@ object DirectActions {
     private fun wifi(ctx: Context, p: Planner.Plan): Res {
         val wantOn = !(p.text.contains("قفل") || p.text.contains("off") || p.text.contains("اقفل"))
         val wm = ctx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        val done = runCatching { wm?.setWifiEnabled(wantOn) }.getOrDefault(false)
+        val done = runCatching { wm?.setWifiEnabled(wantOn) }.getOrNull() == true
         if (done) return Res(true, if (wantOn) "فتحت الواي فاي" else "قفلت الواي فاي")
         // أندرويد 10+ مش بيسمح لتطبيق عادي يفتح الواي فاي لوحده — بنفتح اللوحة بدل ما نكدب
         val ok = open(ctx, Intent(Settings.Panel.ACTION_WIFI))
