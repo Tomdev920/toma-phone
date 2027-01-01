@@ -45,6 +45,7 @@ object LiveSession {
     private const val MIC_RATE = 16_000
     private const val OUT_RATE = 24_000
     private const val FRAME_BYTES = 3200 // ~100ms @16k mono PCM16
+    private const val MAX_GAIN = 8.0
     private const val IDLE_CLOSE_MS = 60_000L
     private const val MAX_SESSION_MS = 10 * 60_000L
 
@@ -56,7 +57,7 @@ object LiveSession {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var ws: WebSocket? = null
     private var mic: AudioRecord? = null
-    private var micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+    private var micSource = MediaRecorder.AudioSource.MIC
     private var audioManager: android.media.AudioManager? = null
     private var out: AudioTrack? = null
     private var readerJob: Job? = null
@@ -83,6 +84,18 @@ object LiveSession {
     @Volatile private var playLoggedAt = 0L
     @Volatile private var playBadLoggedAt = 0L
     @Volatile private var micPeak = 0
+    @Volatile private var gain = 1.0
+    @Volatile private var sentChunks = 0L
+    @Volatile private var sentBytes = 0L
+    @Volatile private var sendLoggedAt = 0L
+    @Volatile private var sendFirstLogged = false
+    @Volatile private var audioField = true
+    @Volatile private var serverContentSeen = 0L
+    @Volatile private var fieldSwitched = false
+    @Volatile private var noReplyLogged = false
+    private var aec: android.media.audiofx.AcousticEchoCanceler? = null
+    private var ns: android.media.audiofx.NoiseSuppressor? = null
+    private var agc: android.media.audiofx.AutomaticGainControl? = null
     private var micBad = 0
     private var micBadLoggedAt = 0L
 
@@ -110,13 +123,22 @@ object LiveSession {
         micChunks = 0L
         micBytes = 0L
         micPeak = 0
+        gain = 1.0
+        sentChunks = 0L
+        sentBytes = 0L
+        sendLoggedAt = 0L
+        sendFirstLogged = false
+        serverContentSeen = 0L
+        fieldSwitched = false
+        noReplyLogged = false
+        audioField = true
         micLoggedAt = 0L
         playBytes = 0L
         playLoggedAt = 0L
         playBadLoggedAt = 0L
         frames = 0L
         firstChunkLogged = false
-        micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        micSource = MediaRecorder.AudioSource.MIC
         Prefs.setLive(app, true)
         VoiceRunner.setListening(true)
         VoiceRunner.setPhase("think")
@@ -150,6 +172,12 @@ object LiveSession {
         runCatching { guardJob?.cancel() }
         runCatching { mic?.stop() }
         runCatching { mic?.release() }
+        runCatching { aec?.release() }
+        runCatching { ns?.release() }
+        runCatching { agc?.release() }
+        aec = null
+        ns = null
+        agc = null
         runCatching { out?.stop() }
         runCatching { out?.release() }
         mic = null
@@ -211,9 +239,32 @@ object LiveSession {
         }
         mic = rec
         runCatching { rec.startRecording() }
+        // AEC لازم: السماعة مفتوحة والمايك مفتوح في نفس الوقت
+        val aecOn = runCatching {
+            if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                aec = android.media.audiofx.AcousticEchoCanceler.create(rec.audioSessionId)?.also {
+                    it.enabled = true
+                }
+                aec?.enabled == true
+            } else false
+        }.getOrDefault(false)
+        // NS و AGC بيخفّضوا المستوى جامد على أجهزة كتير — بنقفلهم لو شغالين
+        val nsOff = runCatching {
+            if (android.media.audiofx.NoiseSuppressor.isAvailable()) {
+                ns = android.media.audiofx.NoiseSuppressor.create(rec.audioSessionId)?.also { it.enabled = false }
+                ns?.enabled == false
+            } else true
+        }.getOrDefault(true)
+        val agcOff = runCatching {
+            if (android.media.audiofx.AutomaticGainControl.isAvailable()) {
+                agc = android.media.audiofx.AutomaticGainControl.create(rec.audioSessionId)?.also { it.enabled = false }
+                agc?.enabled == false
+            } else true
+        }.getOrDefault(true)
         TomaLog.line(
             "LIVE", "mic-start",
-            "state=${runCatching { rec.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource"
+            "state=${runCatching { rec.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
+                "aec=$aecOn | nsOff=$nsOff | agcOff=$agcOff | gain=x${"%.1f".format(gain)}"
         )
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
@@ -241,9 +292,12 @@ object LiveSession {
                         runCatching { rec.stop() }
                         runCatching { rec.release() }
                         mic = null
-                        micSource = if (micSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-                            MediaRecorder.AudioSource.MIC
-                        else MediaRecorder.AudioSource.VOICE_RECOGNITION
+                        val chain = listOf(
+                            MediaRecorder.AudioSource.MIC,
+                            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                            MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                        )
+                        micSource = chain[(chain.indexOf(micSource) + 1) % chain.size]
                         TomaLog.line("LIVE", "mic-switch", "source=$micSource")
                         startMic(ctx)
                         return@launch
@@ -260,37 +314,84 @@ object LiveSession {
                         firstChunkLogged = true
                         TomaLog.line("LIVE", "mic-first", "bytes=$n | rate=$MIC_RATE | fmt=PCM16")
                     }
+                    // بندي المايك مكسب برمجي: المستوى الخام على أجهزة كتير بيفضل 5% من المدى
+                    // فالـVAD مش شايف كلام. المكسب بيتظبط كل ثانية حسب القمة، وبيلزق عند الحد.
                     var peak = 0
+                    val pcmOut = ByteArray(n)
                     var i = 0
                     while (i + 1 < n) {
                         val v = ((buf[i].toInt() and 0xFF) or (buf[i + 1].toInt() shl 8)).toShort().toInt()
                         val a = if (v < 0) -v else v
                         if (a > peak) peak = a
+                        var scaled = (v * gain).toInt()
+                        if (scaled > 32767) scaled = 32767
+                        if (scaled < -32768) scaled = -32768
+                        pcmOut[i] = (scaled and 0xFF).toByte()
+                        pcmOut[i + 1] = ((scaled shr 8) and 0xFF).toByte()
                         i += 2
                     }
                     if (peak > micPeak) micPeak = peak
                     if (now - micLoggedAt >= 1000) {
                         TomaLog.line(
                             "LIVE", "mic",
-                            "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | ${now - micLoggedAt}ms"
+                            "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | gain=x${"%.1f".format(gain)} | " +
+                                "${now - micLoggedAt}ms"
                         )
+                        // الهدف: القمة الخام بين 4000 و 20000
+                        val target = when {
+                            micPeak < 1200 -> (gain * 2.0).coerceAtMost(MAX_GAIN)
+                            micPeak < 4000 -> (gain * 1.4).coerceAtMost(MAX_GAIN)
+                            micPeak > 24000 -> (gain / 1.4).coerceAtLeast(1.0)
+                            else -> gain
+                        }
+                        if (kotlin.math.abs(target - gain) > 0.05) {
+                            gain = target
+                            TomaLog.line("LIVE", "gain", "x${"%.1f".format(gain)} | peak=$micPeak")
+                        }
                         micLoggedAt = now
                         micPeak = 0
                     }
-                    val data = Base64.encodeToString(buf.copyOf(n), Base64.NO_WRAP)
-                    send(
-                        JSONObject().put(
-                            "realtimeInput",
-                            JSONObject().put(
-                                "mediaChunks",
-                                JSONArray().put(
-                                    JSONObject()
-                                        .put("mimeType", "audio/pcm;rate=$MIC_RATE")
-                                        .put("data", data)
-                                )
-                            )
+                    val b64 = Base64.encodeToString(pcmOut, Base64.NO_WRAP)
+                    val blob = JSONObject()
+                        .put("mimeType", "audio/pcm;rate=$MIC_RATE")
+                        .put("data", b64)
+                    // v1beta بيسمّي الفريم audio (Blob). mediaChunks اسم قديم والسيرفر بيتجاهله بصمت.
+                    val ri = JSONObject()
+                    if (audioField) ri.put("audio", blob)
+                    else ri.put("mediaChunks", JSONArray().put(blob))
+                    val frame = JSONObject().put("realtimeInput", ri)
+                    if (!sendFirstLogged) {
+                        sendFirstLogged = true
+                        TomaLog.line(
+                            "LIVE", "send-first",
+                            "field=${if (audioField) "audio" else "mediaChunks"} | len=${frame.toString().length} | " +
+                                frame.toString().take(60)
                         )
-                    )
+                    }
+                    val ok = send(frame)
+                    if (ok) {
+                        sentChunks += 1
+                        // لو بعتنا صوت كفاية والسيرفر لسه ما ردّش بأي serverContent،
+                        // بنجرب اسم الفريم القديم مرة واحدة — مش تخمين، ده قياس.
+                        if (!fieldSwitched && audioField && sentChunks == 60L && serverContentSeen == 0L) {
+                            fieldSwitched = true
+                            audioField = false
+                            TomaLog.line(
+                                "LIVE", "field-switch",
+                                "٦٠ فريم من غير أي serverContent — بجرب mediaChunks | len=${frame.toString().length}"
+                            )
+                        }
+                        sentBytes += n.toLong()
+                        val n2 = SystemClock.elapsedRealtime()
+                        if (sendLoggedAt == 0L) sendLoggedAt = n2
+                        if (n2 - sendLoggedAt >= 1000) {
+                            TomaLog.line(
+                                "LIVE", "send",
+                                "chunks=$sentChunks | bytes=$sentBytes | ${n2 - sendLoggedAt}ms"
+                            )
+                            sendLoggedAt = n2
+                        }
+                    }
                     lastActivity = SystemClock.elapsedRealtime()
                 } else {
                     delay(50)
@@ -397,22 +498,23 @@ object LiveSession {
                     stop("سكوت")
                     break
                 }
+                if (ready && sentChunks > 0 && serverContentSeen == 0L && !noReplyLogged && now - openAt > 12_000) {
+                    noReplyLogged = true
+                    TomaLog.line(
+                        "LIVE", "no-reply",
+                        "sent=$sentChunks | bytes=$sentBytes | serverContent=0 | field=${if (audioField) "audio" else "mediaChunks"} | " +
+                            "frames=$frames"
+                    )
+                }
                 if (ready && now - lastActivity > 15_000) {
                     // فريم صامت: بيخلّي الجلسة ما تقعدش ساكتة
                     val silence = ByteArray(3200)
-                    send(
-                        JSONObject().put(
-                            "realtimeInput",
-                            JSONObject().put(
-                                "mediaChunks",
-                                JSONArray().put(
-                                    JSONObject()
-                                        .put("mimeType", "audio/pcm;rate=$MIC_RATE")
-                                        .put("data", Base64.encodeToString(silence, Base64.NO_WRAP))
-                                )
-                            )
-                        )
-                    )
+                    val sBlob = JSONObject()
+                        .put("mimeType", "audio/pcm;rate=$MIC_RATE")
+                        .put("data", Base64.encodeToString(silence, Base64.NO_WRAP))
+                    val sRi = JSONObject()
+                    if (audioField) sRi.put("audio", sBlob) else sRi.put("mediaChunks", JSONArray().put(sBlob))
+                    send(JSONObject().put("realtimeInput", sRi))
                     TomaLog.line("LIVE", "keepalive", "فريم صامت")
                 }
                 if (now - startedAt > MAX_SESSION_MS) {
@@ -529,6 +631,15 @@ object LiveSession {
                 TomaLog.line("LIVE", "first-frame", text.take(320))
             }
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return
+            if (o.has("serverContent")) serverContentSeen += 1
+            o.optJSONObject("error")?.let { e ->
+                val msg = e.optString("message")
+                TomaLog.line("LIVE", "server-error", "${e.optInt("code")} | ${msg.take(200)}")
+                if (audioField && (msg.contains("mediaChunks", true) || msg.contains("realtimeInput", true))) {
+                    audioField = false
+                    TomaLog.line("LIVE", "field-switch", "السيرفر رفض audio — برجع لـmediaChunks")
+                }
+            }
             val kind = when {
                 o.has("setupComplete") -> "setupComplete"
                 o.has("toolCall") -> "toolCall"
