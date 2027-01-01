@@ -218,6 +218,43 @@ object DirectActions {
 
     // ---------- المنبه ----------
 
+    /** وقت المنبه ظهر في قايمة الجهاز؟ بنستنى شوية لأن الساعة بتكتب بعد ما تتقفل. */
+    private fun waitAlarm(ctx: Context, h: Int, m: Int, tries: Int): Boolean {
+        for (i in 0 until tries) {
+            if (i > 0) Thread.sleep(400)
+            if (alarmVisible(ctx, h, m)) return true
+        }
+        return false
+    }
+
+    private fun svc() = com.tamer.toma.access.TomaAccessibilityService.instance
+
+    /** بيدوس على أول عنصر ظاهر عليه واحد من الأسماء دي. */
+    private fun tapLabel(vararg labels: String): String? {
+        val s = svc() ?: return null
+        val els = runCatching { s.dumpScreen() }.getOrDefault(emptyList())
+        val hit = els.firstOrNull { e ->
+            e.clickable && labels.any { e.label.contains(it, ignoreCase = true) }
+        } ?: return null
+        TomaLog.line("ALARMUI", "tap", "label=${hit.label.take(30)} | index=${hit.index}")
+        return if (runCatching { s.tapElement(hit.index) }.getOrDefault(false)) hit.label else null
+    }
+
+    /**
+     * ساعة سامسونج مش بتنفّذ ACTION_SET_ALARM في السكات، وبعض الأجهزة بتفتح المحرر بس.
+     * فبعد ما نفتح المحرر على الوقت، بندوس «حفظ» بنفسنا، وبعدها بنقرا القايمة ونتأكد.
+     */
+    private fun saveInEditor(ctx: Context): Boolean {
+        Thread.sleep(1200)
+        val hit = tapLabel("حفظ", "Save", "تم", "OK", "Done")
+        if (hit != null) {
+            Thread.sleep(900)
+            return true
+        }
+        TomaLog.line("ALARMUI", "no-save", "fg=${foregroundPkg()} | els=${runCatching { svc()?.dumpScreen()?.size }.getOrNull()}")
+        return false
+    }
+
     private fun setAlarm(ctx: Context, p: Planner.Plan): Res {
         val h = p.hour
         val m = p.minute.coerceAtLeast(0)
@@ -233,31 +270,28 @@ object DirectActions {
         if (!resolvable) {
             return Res(false, "مفيش تطبيق على الجهاز بياخد أمر المنبه — أندرويد مش شايف ساعة ترد على الطلب ده")
         }
-        // ١) الطلب الصامت
-        val silent = Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-        if (!open(ctx, silent)) return Res(false, "مفيش تطبيق منبه على الجهاز ياخد الأمر")
 
-        // ٢) بنقرا الحقيقة: المنبه ظهر ولا لأ
-        var seen = false
-        for (i in 0 until 6) {
-            Thread.sleep(400)
-            if (alarmVisible(ctx, h, m)) {
-                seen = true
-                break
+        // ١) نجرب الطلب الصامت — لو ظبط يبقى خلاص
+        if (open(ctx, Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, true))) {
+            if (waitAlarm(ctx, h, m, 6)) {
+                return Res(true, "ظبطت منبه ${hhm(h, m)} — والجهاز أكّده في قايمة المنبهات")
             }
         }
-        if (seen) return Res(true, "ظبطت منبه ${hhm(h, m)} — والجهاز أكّده في قايمة المنبهات")
 
-        // ٣) مش ظاهر: بنفتح محرر الساعة على الوقت بدل ما نكدب
-        val editor = Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-        val fg = foregroundPkg()
-        val clockAlreadyOpen = fg.contains("clock") || fg.contains("deskclock")
-        val opened = if (clockAlreadyOpen) true else open(ctx, editor)
-        TomaLog.line("NEXTV", "alarm-editor", "fg=$fg | clockOpen=$clockAlreadyOpen | opened=$opened")
-        return if (opened) Res(
+        // ٢) سامسونج: بنفتح المحرر على الوقت وندوس حفظ بنفسنا
+        if (open(ctx, Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, false))) {
+            if (saveInEditor(ctx) && waitAlarm(ctx, h, m, 8)) {
+                return Res(true, "ظبطت منبه ${hhm(h, m)} — حفظته من ساعة الجهاز وأكّده القايمة")
+            }
+        }
+
+        // ٣) لسه مش ظاهر: بنقول الحقيقة
+        val (formatted, trigger, _) = readNextAlarm(ctx)
+        TomaLog.line("NEXTV", "alarm-final", "want=${hhm(h, m)} | settings='${formatted.take(40)}' | trigger=$trigger")
+        return Res(
             false,
-            "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة — فتحت لك ساعة الجهاز على ${hhm(h, m)}، دوس حفظ"
-        ) else Res(false, "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة")
+            "مش قادر أظبط منبه ${hhm(h, m)} لوحدي على الجهاز ده — الساعة عندك بترفض الأمر المباشر. افتح الساعة وأنا هكمّل معاك"
+        )
     }
 
     // ---------- المؤقت ----------

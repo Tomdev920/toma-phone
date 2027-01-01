@@ -191,9 +191,35 @@ object AgentLoop {
                         history.add("كتابة → من غير نص")
                         return@withContext Result(false, "الموديل مادّانيش نص أكتبه", step)
                     }
-                    val ok = s.setText(plan.index, txt)
-                    history.add("كتبت «${txt.take(30)}» → ${if (ok) "اتكتب" else "الخانة مش موجودة أو رفضت"}")
-                    if (!ok) return@withContext Result(false, "مقدرتش أكتب في الخانة", step)
+                    var ok = s.setText(plan.index, txt)
+                    if (!ok) {
+                        // مفيش خانة جاهزة: بندوس على اللي المفروض يفتحها (أو خانة بحث) ونستنى الشاشة، وبعدين نكتب
+                        val idx = when {
+                            plan.index in elements.indices -> plan.index
+                            else -> elements.indexOfFirst { e ->
+                                e.clickable && (
+                                    e.label.contains("بحث") ||
+                                        e.label.contains("search", true) ||
+                                        e.label.contains("ابحث") ||
+                                        e.editable
+                                    )
+                            }
+                        }
+                        if (idx >= 0) {
+                            TomaLog.line("TYPE", "open-field", "index=$idx | ${elements[idx].label.take(30)}")
+                            s.tapElement(idx)
+                            delay(900)
+                            awaitScreen(s, null, 1500)
+                            val after = s.dumpScreen()
+                            s.setElements(after)
+                            ok = s.setText(-1, txt)
+                            TomaLog.line("TYPE", "retry", "index=$idx | ok=$ok")
+                        } else {
+                            TomaLog.line("TYPE", "no-field", "index=${plan.index} | elements=${elements.size}")
+                        }
+                    }
+                    history.add("كتبت «${txt.take(30)}» → ${if (ok) "اتكتب" else "مفيش خانة كتابة على الشاشة"}")
+                    if (!ok) return@withContext Result(false, "مفيش خانة كتابة على الشاشة — مش هكتب في الهوا", step)
                 }
                 "enter" -> {
                     val ok = s.imeEnter()
