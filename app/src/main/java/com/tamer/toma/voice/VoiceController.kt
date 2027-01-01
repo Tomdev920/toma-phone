@@ -26,6 +26,7 @@ object VoiceController {
 
     /** بيتنادى مرة واحدة من الشاشة (لازم يكون على الـmain thread). */
     fun ensureInit(ctx: Context) {
+        val app = ctx.applicationContext
         if (recognizer == null) {
             recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(ctx.applicationContext) }
                 .getOrNull()
@@ -33,22 +34,32 @@ object VoiceController {
         }
         if (tts == null) {
             tts = runCatching {
-                TextToSpeech(ctx.applicationContext) { status ->
+                TextToSpeech(app) { status ->
                     ttsReady = status == TextToSpeech.SUCCESS
-                    if (ttsReady) {
-                        val r = tts?.setLanguage(Locale("ar", "EG"))
-                        arabicTts = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
-                        if (!arabicTts) {
-                            tts?.setLanguage(Locale.getDefault())
-                            TomaLog.line("VOICE", "tts-lang", "ar-EG مش مدعوم — بستخدم ${Locale.getDefault()}")
-                        } else {
-                            TomaLog.line("VOICE", "tts-lang", "ar-EG")
-                        }
-                    } else {
+                    if (!ttsReady) {
                         TomaLog.line("VOICE", "tts-init", "failed=$status")
+                    } else {
+                        runCatching {
+                            val r = tts?.setLanguage(Locale("ar", "EG"))
+                            arabicTts = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                            if (!arabicTts) {
+                                tts?.setLanguage(Locale.getDefault())
+                                TomaLog.line("VOICE", "tts-lang", "ar-EG مش مدعوم — بستخدم ${Locale.getDefault()}")
+                            } else {
+                                TomaLog.line("VOICE", "tts-lang", "ar-EG")
+                            }
+                        }.onFailure {
+                            TomaLog.line("VOICE", "tts-init-crash", (it.message ?: "").take(100))
+                        }
                     }
                 }
             }.getOrNull()
+        }
+    }
+
+    private inline fun safe(tag: String, crossinline body: () -> Unit) {
+        runCatching { body() }.onFailure {
+            TomaLog.line("VOICE", "$tag-crash", (it.message ?: it.javaClass.simpleName).take(120))
         }
     }
 
@@ -58,7 +69,8 @@ object VoiceController {
         onFinal: (String) -> Unit,
         onError: (String) -> Unit
     ) {
-        ensureInit(ctx)
+        val app = ctx.applicationContext
+        ensureInit(app)
         val r = recognizer
         if (r == null) {
             onError("التعرّف على الكلام مش متاح على الجهاز")
@@ -72,7 +84,7 @@ object VoiceController {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
+            override fun onReadyForSpeech(params: Bundle?) = safe("ready") {
                 TomaLog.line("VOICE", "ready", "بسمع")
             }
 
@@ -81,7 +93,7 @@ object VoiceController {
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
 
-            override fun onError(error: Int) {
+            override fun onError(error: Int) = safe("stt-error") {
                 val why = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH -> "مسمعتش كلام واضح"
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "مفيش كلام"
@@ -94,7 +106,7 @@ object VoiceController {
                 onError(why)
             }
 
-            override fun onResults(results: Bundle?) {
+            override fun onResults(results: Bundle?) = safe("results") {
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty().trim()
@@ -102,7 +114,7 @@ object VoiceController {
                 if (text.isEmpty()) onError("مسمعتش حاجة") else onFinal(text)
             }
 
-            override fun onPartialResults(partialResults: Bundle?) {
+            override fun onPartialResults(partialResults: Bundle?) = safe("partial") {
                 val text = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty().trim()

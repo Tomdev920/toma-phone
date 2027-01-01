@@ -45,15 +45,16 @@ object ScreenDump {
         while (queue.isNotEmpty() && out.size < MAX_ELEMENTS) {
             val (node, depth) = queue.removeFirst()
             if (depth > MAX_DEPTH) continue
-            val text = node.text?.toString()?.trim().orEmpty()
-            val desc = node.contentDescription?.toString()?.trim().orEmpty()
-            val clickable = node.isClickable
-            val scrollable = node.isScrollable
-            val editable = node.isEditable
-            val visible = node.isVisibleToUser
+            // العقدة ممكن تموت في نص القراءة (الشاشة اتغيرت) — بنلمّ أي استثناء وبنكمّل
+            val text = runCatching { node.text?.toString()?.trim().orEmpty() }.getOrDefault("")
+            val desc = runCatching { node.contentDescription?.toString()?.trim().orEmpty() }.getOrDefault("")
+            val clickable = runCatching { node.isClickable }.getOrDefault(false)
+            val scrollable = runCatching { node.isScrollable }.getOrDefault(false)
+            val editable = runCatching { node.isEditable }.getOrDefault(false)
+            val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
             if (visible && (text.isNotEmpty() || desc.isNotEmpty())) {
-                node.getBoundsInScreen(rect)
-                if (rect.width() > 0 && rect.height() > 0) {
+                val ok = runCatching { node.getBoundsInScreen(rect) }.isSuccess
+                if (ok && rect.width() > 0 && rect.height() > 0) {
                     out.add(
                         UiElement(
                             index = out.size,
@@ -68,7 +69,8 @@ object ScreenDump {
                     )
                 }
             }
-            for (i in 0 until node.childCount) {
+            val childCount = runCatching { node.childCount }.getOrDefault(0)
+            for (i in 0 until childCount) {
                 val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
                 queue.add(child to depth + 1)
             }

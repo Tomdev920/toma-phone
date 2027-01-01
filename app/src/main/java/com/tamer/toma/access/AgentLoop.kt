@@ -54,6 +54,7 @@ object AgentLoop {
     }
 
     suspend fun run(ctx: Context, request: String): Result = withContext(Dispatchers.Default) {
+        val appCtx = ctx.applicationContext
         val svc = TomaAccessibilityService.instance
         if (svc == null) {
             TomaLog.line("A11Y", "off", "خدمة الوصول مقفولة — الأمر مش هيتنفذ")
@@ -68,6 +69,10 @@ object AgentLoop {
         var noChangeStreak = 0
         for (step in 1..MAX_STEPS) {
             // أمر جديد بييجي → الأمر القديم بيتلغي ومش بنكمّل خطواته
+            if (TomaAccessibilityService.instance == null) {
+                TomaLog.line("A11Y", "gone", "الخدمة اتقفلت في نص الأمر")
+                return@withContext Result(false, "خدمة الوصول اتقفلت في نص الأمر", step)
+            }
             if (!currentCoroutineContext().isActive) {
                 TomaLog.line("CMD", "cancelled", "الأمر اتلغى عند الخطوة $step")
                 return@withContext Result(false, "اتلغى", step)
@@ -97,7 +102,7 @@ object AgentLoop {
                 "first" -> AppIndex.renderCompact(apps)
                 else -> "(القايمة مش مبعوتة دلوقتي — لو محتاجها نادي list_apps)"
             }
-            val planned = Planner.plan(ctx, request, appsText, ScreenDump.render(elements), history)
+            val planned = Planner.plan(appCtx, request, appsText, ScreenDump.render(elements), history)
             val plan = when (planned) {
                 is Planner.PlanResult.Err -> return@withContext Result(false, planned.message, step)
                 is Planner.PlanResult.Ok -> planned.plan

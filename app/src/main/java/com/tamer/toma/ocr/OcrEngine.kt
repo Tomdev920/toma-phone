@@ -70,8 +70,10 @@ object OcrEngine {
     }
 
     /** يقرا الصورة كلها: كشف سطور ثم قراءة كل سطر. المربعات بإحداثيات الصورة الأصلية. */
+    @Synchronized
     fun recognize(bitmap: Bitmap): List<Line> {
         if (!ready) return emptyList()
+        if (bitmap.isRecycled) return emptyList()
         val env = env ?: return emptyList()
         val detSession = det ?: return emptyList()
         val recSession = rec ?: return emptyList()

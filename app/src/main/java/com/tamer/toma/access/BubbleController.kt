@@ -34,6 +34,13 @@ object BubbleController {
     private var ticker: Runnable? = null
 
     fun show(service: TomaAccessibilityService) {
+        // الـoverlay لازم يتضاف من الـmain thread بس
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { runCatching { show(service) }.onFailure {
+                TomaLog.line("BUBBLE", "show-crash", (it.message ?: it.javaClass.simpleName).take(120))
+            } }
+            return
+        }
         if (view != null) return
         val ctx: Context = service
         val manager = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
@@ -244,6 +251,12 @@ object BubbleController {
     private fun clampY(y: Int, size: Int, screenH: Int): Int = y.coerceIn(0, (screenH - size).coerceAtLeast(0))
 
     fun hide(service: TomaAccessibilityService) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { runCatching { hide(service) }.onFailure {
+                TomaLog.line("BUBBLE", "hide-crash", (it.message ?: it.javaClass.simpleName).take(120))
+            } }
+            return
+        }
         stopTicker()
         val v = view ?: return
         val manager = wm ?: return

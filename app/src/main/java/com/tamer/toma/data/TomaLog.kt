@@ -16,13 +16,16 @@ object TomaLog {
     private const val TAG = "TomaPhone"
     private const val MAX_LINES = 400
     private const val MAX_LINE = 500
-    private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
+    // SimpleDateFormat مش thread-safe، واللوج بيتكتب من كذا ثريد — فكل ثريد بفورماتر لوحده
+    private val stamp = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue() = SimpleDateFormat("HH:mm:ss", Locale.US)
+    }
     private val lines = ArrayDeque<String>()
     private val lock = Any()
 
     fun line(tag: String, detail: String, extra: String = "") {
         val text = buildString {
-            append(stamp.format(Date()))
+            append(stamp.get()?.format(Date()) ?: "")
             append(" | ").append(tag.uppercase(Locale.US))
             append(" | ").append(clean(detail))
             if (extra.isNotBlank()) append(" | ").append(clean(extra))
