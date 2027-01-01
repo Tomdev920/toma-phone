@@ -167,7 +167,7 @@ object LiveSession {
 
     fun isActive(): Boolean = active.get()
 
-    fun isReconnecting(): Boolean = reconnecting
+    fun isReconnecting(): Boolean = reconnecting.get()
 
     /** بعد أي تغيير في المسار بنعيد تثبيت مايك الموبايل. */
     private fun reapplyPreferred() {
