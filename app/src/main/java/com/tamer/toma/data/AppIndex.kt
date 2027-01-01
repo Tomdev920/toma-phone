@@ -43,7 +43,15 @@ object AppIndex {
         val app = ctx.applicationContext
         Thread {
             val started = System.currentTimeMillis()
-            val list = scan(app.packageManager)
+            val f = app.filesDir.resolve(FILE)
+            val known = cached(app)
+            val age = if (f.exists()) System.currentTimeMillis() - f.lastModified() else Long.MAX_VALUE
+            if (known.isNotEmpty() && age < TTL_MS) {
+                TomaLog.line("APPS", "refresh-skip", "من الملف | age=${age / 60_000}min | count=${known.size}")
+                return@Thread
+            }
+            // بنعيد المسح بس، والأسماء المعروفة بنستخدمها زي ما هي
+            val list = scan(app.packageManager, known.associateBy { it.pkg })
             val took = System.currentTimeMillis() - started
             runCatching {
                 val arr = org.json.JSONArray()
@@ -54,13 +62,15 @@ object AppIndex {
         }.start()
     }
 
-    private fun scan(pm: PackageManager): List<App> {
+    private fun scan(pm: PackageManager, known: Map<String, App> = emptyMap()): List<App> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val list = ArrayList<App>()
         runCatching {
             for (r in pm.queryIntentActivities(intent, 0)) {
                 val pkg = r.activityInfo.packageName
-                val label = runCatching { r.loadLabel(pm).toString() }.getOrDefault(pkg)
+                // loadLabel نداء غالي — بنستخدم الاسم المحفوظ لو عندنا
+                val label = known[pkg]?.label
+                    ?: runCatching { r.loadLabel(pm).toString() }.getOrDefault(pkg)
                 list.add(App(pkg, label.ifBlank { pkg }))
             }
         }

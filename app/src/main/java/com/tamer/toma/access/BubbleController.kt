@@ -50,6 +50,7 @@ object BubbleController {
     private val ampState = mutableFloatStateOf(0f)
     private val flippedState = mutableStateOf(false)
     private var owner: OverlayOwner? = null
+    private var lastTapAt = 0L
 
     /** ComposeView جوه overlay محتاج LifecycleOwner وSavedStateRegistry بنفسه. */
     private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
@@ -128,6 +129,8 @@ object BubbleController {
                     setViewTreeLifecycleOwner(o)
                     setViewTreeSavedStateRegistryOwner(o)
                     setViewTreeViewModelStoreOwner(o)
+                    isClickable = false
+                    isFocusable = false
                     setContent {
                         androidx.compose.material3.MaterialTheme {
                             DropletBubble(
@@ -227,7 +230,15 @@ object BubbleController {
                             hide(service)
                             TomaLog.line("BUBBLE", "hidden", "دوسة طويلة")
                         } else {
-                            com.tamer.toma.voice.VoiceLoop.toggle(ctx)
+                            // الحاوية فيها طفلين (الفقاعة العادية والقطرة) — دوسة واحدة ممكن
+                            // توصل مرتين، فبناخد أول واحدة بس
+                            val now = System.currentTimeMillis()
+                            if (now - lastTapAt > 800) {
+                                lastTapAt = now
+                                com.tamer.toma.voice.VoiceLoop.toggle(ctx)
+                            } else {
+                                TomaLog.line("BUBBLE", "tap-debounce", "دوسة مكررة اتجاهلت")
+                            }
                         }
                     }
                     true
