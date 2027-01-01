@@ -1283,8 +1283,10 @@ object LiveSession {
                     )
                 }
                 val low = it.lowercase()
-                if (pendingVerb.isNotEmpty() &&
-                    listOf("ايوه", "أيوه", "تمام", "موافق", "اكد", "أكد", "yes", "ok", "confirm", "يلا").any { w -> low.contains(w) }
+                val confirmTokens = low.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
+                val yesWords = listOf("ايوه", "أيوه", "تمام", "موافق", "اكد", "أكد", "yes", "ok", "confirm", "يلا")
+                if (pendingVerb.isNotEmpty() && !speaking &&
+                    confirmTokens.any { t -> yesWords.any { it == t } }
                 ) {
                     confirmed = true
                     TomaLog.line("GATE", "confirmed", pendingVerb)
@@ -1375,7 +1377,11 @@ object LiveSession {
                 return
             }
             if (calls != null && calls.length() > 0) {
-                val c = calls.optJSONObject(0) ?: return
+                if (calls.length() > 1) {
+                    TomaLog.line("LIVE", "tool-batch", "عدد=${calls.length()} — بيتنفذوا بالترتيب")
+                }
+                for (ci in 0 until calls.length()) {
+                val c = calls.optJSONObject(ci) ?: continue
                 val id = c.optString("id")
                 val lines = c.optJSONObject("args")?.optString("lines").orEmpty()
                 TomaLog.line("LIVE", "tool", "id=$id | ${lines.take(80)}")
@@ -1426,6 +1432,7 @@ object LiveSession {
                     runCatching { webSocket.send(resp.toString()) }
                     TomaLog.line("LIVE", "tool-done", "result=${result.take(60)}")
                     VoiceRunner.setPhase("speak")
+                }
                 }
             }
         }
@@ -1482,6 +1489,8 @@ object LiveSession {
             val prev = seenCommands[key]
             if (prev != null && now - prev < 15_000) {
                 TomaLog.line("CMD", "dup", lines.take(50))
+                // لازم نرجّع رد للأداة، وإلا السيرفر (BLOCKING) بيفضل مستني للأبد
+                onDone("الأمر ده اتنفذ لسه")
                 return
             }
             seenCommands[key] = now
@@ -1522,8 +1531,15 @@ object LiveSession {
     /** الأفعال الخطيرة بتنفّذ بعد تأكيد بكلام حقيقي في دور تالي. */
     private val DANGEROUS = listOf("send", "pay", "delete", "call", "publish", "post", "ابعت", "ادفع", "امسح", "احذف", "اتصل", "انشر")
 
-    fun dangerousVerb(lines: String): String? =
-        DANGEROUS.firstOrNull { lines.lowercase().contains(it) }
+    fun dangerousVerb(lines: String): String? {
+        // بنشيل الروابط والنص المقتبس، وبعدين بنقارن كلمة كاملة
+        val cleaned = lines
+            .replace(Regex("https?://\\S+"), " ")
+            .replace(Regex("\"[^\"]*\""), " ")
+            .lowercase()
+        val tokens = cleaned.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
+        return DANGEROUS.firstOrNull { d -> tokens.contains(d.lowercase()) }
+    }
 
     private val SYSTEM = """
         إنت تومة، مساعدة صوتية على موبايل تامر. بتتكلم مصري قصير، وبتنفّذ أوامر على الشاشة بأداة run.

@@ -47,7 +47,7 @@ object ScreenDump {
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
         val rect = Rect()
-        while (queue.isNotEmpty() && out.size < MAX_ELEMENTS) {
+        while (queue.isNotEmpty() && out.size < MAX_ELEMENTS * 4) {
             val (node, depth) = queue.removeFirst()
             if (depth > MAX_DEPTH) continue
             // العقدة ممكن تموت في نص القراءة (الشاشة اتغيرت) — بنلمّ أي استثناء وبنكمّل

@@ -126,7 +126,9 @@ private fun HomeScreen() {
 
     var command by remember { mutableStateOf("") }
     var lastResult by remember { mutableStateOf("") }
-    var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
+    var commands by mutableStateOf(CommandLog.load(ctx))
+    // القايمة بتتقرأ من جديد مع كل نتيجة جديدة — قبل كده كانت بتتحمّل مرة واحدة وتفضل قديمة
+    androidx.compose.runtime.LaunchedEffect(lastResult) { commands = CommandLog.load(ctx) }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
 

@@ -21,7 +21,7 @@ object Recover {
     }
 
     fun hit(kind: String, ms: Long, attempt: Int) {
-        counts[kind] = (counts[kind] ?: 0) + 1
+        synchronized(counts) { counts[kind] = (counts[kind] ?: 0) + 1 }
         TomaLog.line("RECOVER", kind, "${ms}ms | attempt=$attempt")
     }
 
@@ -36,7 +36,10 @@ object Recover {
             if (last.isNotBlank()) {
                 TomaLog.line("RECOVER", "summary", "أمس: ${last.trim().take(300)}")
             }
-            f.writeText(today + " | " + counts.entries.joinToString(",") { "${it.key}=${it.value}" })
+            val snapshot = synchronized(counts) {
+                counts.entries.joinToString(",") { "${it.key}=${it.value}" }
+            }
+            f.writeText(today + " | " + snapshot)
         }
     }
 
@@ -45,7 +48,10 @@ object Recover {
         val c = ctx ?: return
         runCatching {
             val f = c.filesDir.resolve("recover.json")
-            f.writeText(day.format(Date()) + " | " + counts.entries.joinToString(",") { "${it.key}=${it.value}" })
+            val snapshot = synchronized(counts) {
+                counts.entries.joinToString(",") { "${it.key}=${it.value}" }
+            }
+            f.writeText(day.format(Date()) + " | " + snapshot)
         }
     }
 }

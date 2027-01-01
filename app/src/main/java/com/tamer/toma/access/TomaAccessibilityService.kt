@@ -25,7 +25,7 @@ class TomaAccessibilityService : AccessibilityService() {
         @Volatile var contentChangedAt = 0L
     }
 
-    private var lastElements: List<UiElement> = emptyList()
+    @Volatile private var lastElements: List<UiElement> = emptyList()
 
     override fun onServiceConnected() {
         super.onServiceConnected()

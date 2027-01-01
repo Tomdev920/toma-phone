@@ -40,7 +40,8 @@ object CommandLine {
             "type" -> {
                 val first = rest.substringBefore(' ')
                 val idx = first.toIntOrNull() ?: -1
-                val body = if (idx >= 0) rest.substringAfter(' ', "").trim() else rest.trim()
+                // «type - مرحبا» و«type 3 مرحبا» و«type مرحبا» كلهم لازم يكتبوا النص بس
+                val body = if (idx >= 0 || first == "-") rest.substringAfter(' ', "").trim() else rest.trim()
                 if (body.isEmpty()) return Cmd("fail", say = "«type» من غير نص")
                 Cmd("type", index = idx, text = body)
             }
