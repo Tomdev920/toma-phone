@@ -1,21 +1,65 @@
 package com.tamer.toma.data
 
+import android.content.Context
+import android.content.Intent
 import android.util.Log
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/** لوج بسيط: logcat + آخر سطور في الذاكرة للعرض في الشاشة. */
+/**
+ * لوج التطوير — مؤقت، بيتشال قبل النسخة النهائية.
+ * بيسجّل اللي بيتبعت للموديل واللي بيرجع منه وكل أكشن، عشان سكرين شوت واحدة تكفي.
+ * **ممنوع** يتسجّل المفتاح: بنسجّل اسم الموديل بس، مش الـURL.
+ */
 object TomaLog {
     private const val TAG = "TomaPhone"
-    private const val MAX = 200
+    private const val MAX_LINES = 400
+    private const val MAX_LINE = 500
+    private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val lines = ArrayDeque<String>()
+    private val lock = Any()
 
     fun line(tag: String, detail: String, extra: String = "") {
-        val row = "$tag | $detail" + if (extra.isNotBlank()) " | $extra" else ""
-        Log.i(TAG, row)
-        synchronized(lines) {
-            lines.addLast(row)
-            while (lines.size > MAX) lines.removeFirst()
+        val text = buildString {
+            append(stamp.format(Date()))
+            append(" | ").append(tag.uppercase(Locale.US))
+            append(" | ").append(clean(detail))
+            if (extra.isNotBlank()) append(" | ").append(clean(extra))
+        }.take(MAX_LINE)
+        Log.i(TAG, text)
+        synchronized(lock) {
+            lines.addLast(text)
+            while (lines.size > MAX_LINES) lines.removeFirst()
         }
     }
 
-    fun tail(n: Int = 40): String = synchronized(lines) { lines.takeLast(n).joinToString("\n") }
+    /** كتلة كبيرة (زي البرومبت أو الرد) — بتتقسّم سطور قصيرة عشان تتحفظ كلها. */
+    fun block(tag: String, title: String, body: String, maxLines: Int = 40) {
+        val rows = body.split("\n")
+        line(tag, title, "lines=${rows.size} chars=${body.length}")
+        rows.take(maxLines).forEach { line(tag, "  " + it.take(160)) }
+        if (rows.size > maxLines) line(tag, "  …", "و${rows.size - maxLines} سطر كمان")
+    }
+
+    fun dump(): String = synchronized(lock) { lines.joinToString("\n") }
+
+    fun size(): Int = synchronized(lock) { lines.size }
+
+    fun clear() = synchronized(lock) { lines.clear() }
+
+    fun share(ctx: Context) {
+        val text = dump().ifBlank { "(اللوج فاضي)" }
+        val i = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "تومة — لوج تطوير")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching {
+            ctx.startActivity(Intent.createChooser(i, "ابعت اللوج").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    private fun clean(t: String): String =
+        t.replace("\r", " ").replace("\n", " ⏎ ").take(MAX_LINE)
 }

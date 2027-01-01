@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +29,7 @@ import com.tamer.toma.access.AgentLoop
 import com.tamer.toma.access.TomaAccessibilityService
 import com.tamer.toma.data.CommandLog
 import com.tamer.toma.data.Planner
+import com.tamer.toma.data.TomaLog
 import com.tamer.toma.data.Prefs
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +84,8 @@ private fun HomeScreen() {
     var busy by remember { mutableStateOf(false) }
     var lastResult by remember { mutableStateOf("") }
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
+    var logOpen by remember { mutableStateOf(false) }
+    var logText by remember { mutableStateOf("") }
 
     val a11yOn = remember(tick) { TomaAccessibilityService.isConnected() }
 
@@ -246,7 +250,64 @@ private fun HomeScreen() {
             }
         }
 
+        Spacer(Modifier.height(10.dp))
+
+        // ---- لوج التطوير (مؤقت) ----
+        OutlinedButton(
+            onClick = {
+                logText = TomaLog.dump().ifBlank { "(اللوج فاضي — نفّذ أمر الأول)" }
+                logOpen = true
+            },
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) { Text("لوج التطوير (مؤقت)", color = Soft, fontWeight = FontWeight.Bold) }
+
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (logOpen) {
+        AlertDialog(
+            onDismissRequest = { logOpen = false },
+            title = { Text("لوج التطوير — مؤقت", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(
+                        "ده لوج مؤقت للتطوير وهيتشال قبل النسخة النهائية. مفيش مفتاح متسجّل فيه.",
+                        fontSize = 11.sp, color = Soft
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth().height(380.dp)) {
+                        SelectionContainer {
+                            Text(
+                                logText,
+                                fontSize = 10.sp,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                modifier = Modifier.verticalScroll(rememberScrollState())
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    TomaLog.share(ctx)
+                }) { Text("مشاركة") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("toma-log", logText))
+                    }) { Text("نسخ") }
+                    TextButton(onClick = {
+                        TomaLog.clear()
+                        logText = ""
+                        logOpen = false
+                    }) { Text("مسح", color = Bad) }
+                    TextButton(onClick = { logOpen = false }) { Text("قفل") }
+                }
+            }
+        )
     }
 }
 

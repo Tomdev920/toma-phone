@@ -20,14 +20,19 @@ object AgentLoop {
 
     suspend fun run(ctx: Context, request: String): Result = withContext(Dispatchers.Default) {
         val svc = TomaAccessibilityService.instance
-            ?: return@withContext Result(false, "خدمة الوصول مش شغالة — فعّلها من إعدادات أندرويد الأول", 0)
+        if (svc == null) {
+            TomaLog.line("A11Y", "off", "خدمة الوصول مقفولة — الأمر مش هيتنفذ")
+            return@withContext Result(false, "خدمة الوصول مش شغالة — فعّلها من إعدادات أندرويد الأول", 0)
+        }
+        TomaLog.line("A11Y", "on", "foreground=${svc.currentPackage()}")
         val history = ArrayList<String>()
         var lastSay = ""
         val apps = AppIndex.all(ctx.packageManager)
         var wantFullList = false
         for (step in 1..MAX_STEPS) {
             val elements = svc.dumpScreen()
-            TomaLog.line("SCREEN", "dump", "elements=${elements.size} | step=$step")
+            TomaLog.line("SCREEN", "dump", "step=$step | elements=${elements.size} | pkg=${svc.currentPackage()}")
+            TomaLog.block("SCREEN", "elements", ScreenDump.render(elements), maxLines = 25)
             val appsText = if (wantFullList) AppIndex.renderFull(apps) else AppIndex.renderCompact(apps)
             val planned = Planner.plan(ctx, request, appsText, ScreenDump.render(elements), history)
             val plan = when (planned) {

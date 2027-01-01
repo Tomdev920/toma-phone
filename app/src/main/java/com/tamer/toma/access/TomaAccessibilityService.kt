@@ -47,6 +47,10 @@ class TomaAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /** باكدج الشاشة اللي قدامنا دلوقتي — للّوج. */
+    fun currentPackage(): String =
+        runCatching { rootInActiveWindow?.packageName?.toString().orEmpty() }.getOrDefault("?")
+
     /** قراءة الشاشة الحالية كقايمة عناصر. */
     fun dumpScreen(): List<UiElement> {
         val root: AccessibilityNodeInfo? = runCatching { rootInActiveWindow }.getOrNull()

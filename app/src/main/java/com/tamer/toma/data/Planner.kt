@@ -116,6 +116,7 @@ object Planner {
             )
 
         val model = resolveModel(ctx, key)
+        TomaLog.block("REQ", "prompt | model=$model", prompt)
         val url = "$BASE/models/$model:generateContent?key=$key"
         val req = Request.Builder()
             .url(url)
@@ -124,6 +125,7 @@ object Planner {
         return try {
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
+                TomaLog.block("RESP", "http=${resp.code} | model=$model", raw, maxLines = 20)
                 if (!resp.isSuccessful) {
                     val detail = apiError(raw, resp.code)
                     TomaLog.line("PLAN", "http-${resp.code}", "$model | $detail")
@@ -195,6 +197,7 @@ object Planner {
     fun listModels(key: String): List<String> {
         if (key.isEmpty()) return emptyList()
         return try {
+            TomaLog.line("MODELS", "list", "requesting model list")
             val req = Request.Builder().url("$BASE/models?pageSize=200&key=$key").get().build()
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
