@@ -85,12 +85,18 @@ object LiveSession {
     @Volatile private var playBadLoggedAt = 0L
     @Volatile private var micPeak = 0
     @Volatile private var gain = 1.0
+    @Volatile private var speaking = false
+    @Volatile private var playbackEndsAt = 0L
+    @Volatile private var micMuted = 0L
     @Volatile private var sentChunks = 0L
     @Volatile private var sentBytes = 0L
     @Volatile private var sendLoggedAt = 0L
     @Volatile private var sendFirstLogged = false
     @Volatile private var audioField = true
     @Volatile private var serverContentSeen = 0L
+    @Volatile private var scKeysLogged = false
+    @Volatile private var heardText = ""
+    @Volatile private var saidText = ""
     @Volatile private var fieldSwitched = false
     @Volatile private var noReplyLogged = false
     private var aec: android.media.audiofx.AcousticEchoCanceler? = null
@@ -124,11 +130,17 @@ object LiveSession {
         micBytes = 0L
         micPeak = 0
         gain = 1.0
+        speaking = false
+        playbackEndsAt = 0L
+        micMuted = 0L
         sentChunks = 0L
         sentBytes = 0L
         sendLoggedAt = 0L
         sendFirstLogged = false
         serverContentSeen = 0L
+        scKeysLogged = false
+        heardText = ""
+        saidText = ""
         fieldSwitched = false
         noReplyLogged = false
         audioField = true
@@ -155,7 +167,7 @@ object LiveSession {
         }.onFailure { TomaLog.line("LIVE", "audio-mode-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
         ws = http.newWebSocket(req, Listener(model))
-        startMic(app)
+        scope.launch { startMic(app) }
         startGuard(app)
         val micOk = runCatching {
             app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
@@ -224,47 +236,56 @@ object LiveSession {
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufSize = minBuf.coerceAtLeast(FRAME_BYTES * 8)
-        val rec = runCatching {
-            AudioRecord(
-                micSource,
-                MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                bufSize
-            )
-        }.getOrNull()
-        if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
-            TomaLog.line("LIVE", "mic-fail", "مش قادر أفتح المايك")
+        // نفس PhoneDive: maxOf(minBuf*2, chunk*4) — والمايك ممكن يكون ماسكه تطبيق تاني لحظة
+        val bufSize = maxOf(minBuf * 2, FRAME_BYTES * 4)
+        var rec: AudioRecord? = null
+        var attempt = 0
+        while (attempt < 6 && rec == null) {
+            attempt += 1
+            val r = runCatching {
+                AudioRecord(
+                    micSource,
+                    MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    bufSize
+                )
+            }.getOrNull()
+            if (r != null && r.state == AudioRecord.STATE_INITIALIZED) {
+                runCatching { r.startRecording() }
+                if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec = r
+                else runCatching { r.release() }
+            } else {
+                runCatching { r?.release() }
+            }
+            if (rec == null) {
+                TomaLog.line("LIVE", "mic-try", "محاولة $attempt فشلت | source=$micSource")
+                Thread.sleep(150)
+            }
+        }
+        val opened: AudioRecord = opened
+        if (opened == null) {
+            TomaLog.line("LIVE", "mic-fail", "مش قادر أفتح المايك بعد 6 محاولات | source=$micSource")
             stop("المايك مش متاح")
             return
         }
-        mic = rec
-        runCatching { rec.startRecording() }
-        // AEC لازم: السماعة مفتوحة والمايك مفتوح في نفس الوقت
+        mic = opened
+        // AEC و NS بيتبنوا على وضع المكالمة بس؛ مع MIC الخام بنسكت الفريمات وقت الكلام بدلهم
+        val fxOn = micSource != MediaRecorder.AudioSource.MIC
         val aecOn = runCatching {
-            if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
-                aec = android.media.audiofx.AcousticEchoCanceler.create(rec.audioSessionId)?.also {
-                    it.enabled = true
-                }
+            if (fxOn && android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                aec = android.media.audiofx.AcousticEchoCanceler.create(opened.audioSessionId)?.also { it.enabled = true }
                 aec?.enabled == true
             } else false
         }.getOrDefault(false)
-        // NS و AGC بيخفّضوا المستوى جامد على أجهزة كتير — بنقفلهم لو شغالين
-        val nsOff = runCatching {
-            if (android.media.audiofx.NoiseSuppressor.isAvailable()) {
-                ns = android.media.audiofx.NoiseSuppressor.create(rec.audioSessionId)?.also { it.enabled = false }
-                ns?.enabled == false
-            } else true
-        }.getOrDefault(true)
-        val agcOff = runCatching {
-            if (android.media.audiofx.AutomaticGainControl.isAvailable()) {
-                agc = android.media.audiofx.AutomaticGainControl.create(rec.audioSessionId)?.also { it.enabled = false }
-                agc?.enabled == false
-            } else true
-        }.getOrDefault(true)
+        val nsOn = runCatching {
+            if (fxOn && android.media.audiofx.NoiseSuppressor.isAvailable()) {
+                ns = android.media.audiofx.NoiseSuppressor.create(opened.audioSessionId)?.also { it.enabled = true }
+                ns?.enabled == true
+            } else false
+        }.getOrDefault(false)
         TomaLog.line(
             "LIVE", "mic-start",
-            "state=${runCatching { rec.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
-                "aec=$aecOn | nsOff=$nsOff | agcOff=$agcOff | gain=x${"%.1f".format(gain)}"
+            "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
+                "aec=$aecOn | ns=$nsOn | fx=${if (fxOn) "call" else "off(MIC)"} | gain=x${"%.1f".format(gain)}"
         )
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
@@ -274,7 +295,12 @@ object LiveSession {
                     delay(60)
                     continue
                 }
-                val n = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
+                val n = runCatching { opened.read(buf, 0, buf.size) }.getOrDefault(-1)
+                if (n > 0 && (speaking || SystemClock.elapsedRealtime() < playbackEndsAt + 350)) {
+                    // بنسكت والرد شغال — بدل إلغاء الصدى، عشان الموديل ما يسمعش نفسه
+                    micMuted += 1
+                    continue
+                }
                 if (n <= 0) {
                     micBad += 1
                     val now = SystemClock.elapsedRealtime()
@@ -282,15 +308,15 @@ object LiveSession {
                         micBadLoggedAt = now
                         TomaLog.line(
                             "LIVE", "mic-read",
-                            "n=$n | bad=$micBad | state=${runCatching { rec.recordingState }.getOrDefault(-1)} | " +
+                            "n=$n | bad=$micBad | state=${runCatching { opened.recordingState }.getOrDefault(-1)} | " +
                                 "fgs=${com.tamer.toma.voice.TomaVoiceService.isRunning()}"
                         )
                     }
                     if (micBad > 20) {
                         TomaLog.line("LIVE", "mic-reopen", "قراءات فاشلة كتير — بعيد فتح المايك")
                         micBad = 0
-                        runCatching { rec.stop() }
-                        runCatching { rec.release() }
+                        runCatching { opened.stop() }
+                        runCatching { opened.release() }
                         mic = null
                         val chain = listOf(
                             MediaRecorder.AudioSource.MIC,
@@ -331,11 +357,11 @@ object LiveSession {
                         i += 2
                     }
                     if (peak > micPeak) micPeak = peak
-                    if (now - micLoggedAt >= 1000) {
+                    if (now - micLoggedAt >= 5000) {
                         TomaLog.line(
                             "LIVE", "mic",
-                            "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | gain=x${"%.1f".format(gain)} | " +
-                                "${now - micLoggedAt}ms"
+                            "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | rms=${micPeak / 900} | " +
+                                "gain=x${"%.1f".format(gain)} | muted=$micMuted | ${now - micLoggedAt}ms"
                         )
                         // الهدف: القمة الخام بين 4000 و 20000
                         val target = when {
@@ -456,6 +482,9 @@ object LiveSession {
             TomaLog.line("LIVE", "first-audio", "${firstAudioAt}ms من فتح الجلسة")
         }
         VoiceRunner.setPhase("speak")
+        speaking = true
+        // مدة الصوت المكتوب: بايت / (24000 * 2)
+        playbackEndsAt = SystemClock.elapsedRealtime() + (pcm.size / 48L)
         val wrote = runCatching { t.write(pcm, 0, pcm.size) }.getOrDefault(-1)
         if (wrote <= 0) {
             val now = SystemClock.elapsedRealtime()
@@ -544,23 +573,37 @@ object LiveSession {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             LiveSession.openAt = SystemClock.elapsedRealtime()
             TomaLog.line("LIVE", "open", "${LiveSession.openAt - LiveSession.startedAt}ms")
+            // نسخة طبق الأصل من الإعداد اللي شغال في tom-client (Gemini.setup):
+            // responseModalities + speechConfig(لغة وصوت) + systemInstruction(role=user)
+            // + input/outputAudioTranscription + contextWindowCompression.
+            // مفيش realtimeInputConfig ولا thinkingConfig ولا sessionResumption —
+            // اللي كتبه بيقول أي حقل زيادة ممكن يخلي السيرفر ما يردّش.
+            val speech = JSONObject()
+                .put(
+                    "voice_config",
+                    JSONObject().put(
+                        "prebuilt_voice_config",
+                        JSONObject().put("voice_name", "Leda")
+                    )
+                )
+                .put("language_code", "ar-EG")
+            val gc = JSONObject()
+                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put("speechConfig", speech)
             val setup = JSONObject().put(
                 "setup",
                 JSONObject()
                     .put("model", "models/$model")
-                    .put(
-                        "generationConfig",
-                        JSONObject()
-                            .put("responseModalities", JSONArray().put("AUDIO"))
-                            .put("thinkingConfig", JSONObject().put("thinkingLevel", "LOW"))
-                    )
+                    .put("generationConfig", gc)
                     .put(
                         "systemInstruction",
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", LiveSession.SYSTEM))
-                        )
+                        JSONObject()
+                            .put("parts", JSONArray().put(JSONObject().put("text", LiveSession.SYSTEM)))
+                            .put("role", "user")
                     )
+                    .put("inputAudioTranscription", JSONObject())
+                    .put("outputAudioTranscription", JSONObject())
+                    .put("contextWindowCompression", JSONObject().put("sliding_window", JSONObject()))
                     .put(
                         "tools",
                         JSONArray().put(
@@ -588,28 +631,6 @@ object LiveSession {
                             )
                         )
                     )
-                    .put(
-                        "realtimeInputConfig",
-                        JSONObject()
-                            .put(
-                                "automaticActivityDetection",
-                                JSONObject()
-                                    .put("disabled", false)
-                                    .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-                                    .put("prefixPaddingMs", 300)
-                                    .put("silenceDurationMs", 800)
-                            )
-                            .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
-                    )
-                    .put("inputAudioTranscription", JSONObject())
-                    .put("outputAudioTranscription", JSONObject())
-                    .put(
-                        "contextWindowCompression",
-                        JSONObject()
-                            .put("triggerTokens", "25600")
-                            .put("slidingWindow", JSONObject().put("targetTokens", "12800"))
-                    )
-                    .put("sessionResumption", JSONObject())
             )
             val frame = setup.toString()
             TomaLog.line("LIVE", "setup-json", frame.take(400))
@@ -663,6 +684,22 @@ object LiveSession {
                     TomaLog.line("LIVE", "resume-handle", "len=${LiveSession.resumeHandle.length}")
                 }
             }
+            // النص اللي الموديل سمعه / قاله — ده اللي بيظهر في اللوحة وفي اللوج
+            val sc = o.optJSONObject("serverContent")
+            if (sc != null && !scKeysLogged) {
+                scKeysLogged = true
+                TomaLog.line("LIVE", "sc-keys", sc.keys().asSequence().toList().toString())
+            }
+            sc?.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
+                heardText = (heardText + it)
+                TomaLog.line("LIVE", "heard", it.take(160))
+                com.tamer.toma.voice.VoiceRunner.setHeard(heardText.take(200))
+            }
+            sc?.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
+                saidText = (saidText + it)
+                TomaLog.line("LIVE", "said", it.take(160))
+                com.tamer.toma.voice.VoiceRunner.setSayText(saidText.take(200))
+            }
             // صوت الرد
             val parts = o.optJSONObject("serverContent")?.optJSONObject("modelTurn")
                 ?.optJSONArray("parts")
@@ -682,11 +719,16 @@ object LiveSession {
             }
             // مقاطعة: هو اتكلم وإحنا بنتكلم
             if (o.optJSONObject("serverContent")?.optBoolean("interrupted") == true) {
+                LiveSession.speaking = false
+                LiveSession.playbackEndsAt = SystemClock.elapsedRealtime()
                 LiveSession.flushOut()
                 TomaLog.line("LIVE", "barge-in", "وقف الصوت وسمع")
                 VoiceRunner.setPhase("listen")
             }
             if (o.optJSONObject("serverContent")?.optBoolean("turnComplete") == true) {
+                LiveSession.speaking = false
+                heardText = ""
+                saidText = ""
                 VoiceRunner.setPhase("listen")
             }
             // أداة

@@ -102,6 +102,11 @@ object VoiceRunner {
         state.value = state.value.copy(heard = t)
     }
 
+    /** في وضع Live النص جاي من ترانسكريبت السيرفر، مش من تعرّف كلام محلي. */
+    fun setSayText(t: String) {
+        state.value = state.value.copy(lastSay = t)
+    }
+
     /** رد قصير من غير أمر (زي «تمام»). */
     fun sayNow(ctx: Context, text: String) {
         state.value = state.value.copy(lastSay = text)

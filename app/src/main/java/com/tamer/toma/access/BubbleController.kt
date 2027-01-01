@@ -340,7 +340,9 @@ object BubbleController {
         }
 
         val showHeard = st.heard.isNotBlank()
-        val showSay = st.lastSay.isNotBlank() && !st.listening
+        // في وضع Live بنعرض سطر تومة وهو سامع كمان — النص جاي من السيرفر
+        val showSay = st.lastSay.isNotBlank() &&
+            (!st.listening || com.tamer.toma.live.LiveSession.isActive())
         if (!showHeard && !showSay) {
             if (p.visibility != View.GONE) p.visibility = View.GONE
             return
