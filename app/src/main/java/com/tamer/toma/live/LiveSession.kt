@@ -46,6 +46,8 @@ object LiveSession {
     private const val OUT_RATE = 24_000
     private const val FRAME_BYTES = 3200 // ~100ms @16k mono PCM16
     private const val MIC_GAIN = 3.0
+    /** قمة تعني إنه بيتكلم فعلًا وسط رد تومة. */
+    private const val BARGE_PEAK = 4000
     private const val IDLE_CLOSE_MS = 60_000L
     private const val MAX_SESSION_MS = 10 * 60_000L
 
@@ -88,6 +90,8 @@ object LiveSession {
     @Volatile private var speaking = false
     @Volatile private var playbackEndsAt = 0L
     @Volatile private var micMuted = 0L
+    @Volatile private var muteSince = 0L
+    @Volatile private var muteLogged = false
     @Volatile private var windowMax = 0
     @Volatile private var micStartedAt = 0L
     @Volatile private var switchedToMic = false
@@ -123,6 +127,9 @@ object LiveSession {
 
     fun isActive(): Boolean = active.get()
 
+    /** آخر مرة القمة كانت مسموعة — الفقاعة بتقول «مش سامعك» لو عدّى وقت. */
+    @Volatile var lastAudibleAt = 0L
+
     /** بيرجّع رسالة خطأ بالعربي، أو null لو الجلسة فتحت. */
     fun start(ctx: Context): String? {
         val app = ctx.applicationContext
@@ -152,6 +159,8 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         micMuted = 0L
+        muteSince = 0L
+        muteLogged = false
         windowMax = 0
         switchedToMic = false
         toolBusy = false
@@ -357,10 +366,40 @@ object LiveSession {
                     continue
                 }
                 val n = runCatching { opened.read(buf, 0, buf.size) }.getOrDefault(-1)
-                if (n > 0 && (speaking || SystemClock.elapsedRealtime() < playbackEndsAt + 350)) {
-                    // بنسكت والرد شغال — بدل إلغاء الصدى، عشان الموديل ما يسمعش نفسه
-                    micMuted += 1
-                    continue
+                // مكسوب في الفريم اللي فات: لو الرد شغال بنحسب القمة الأول وبعدين نقرر
+                if (n > 0 && (speaking || SystemClock.elapsedRealtime() < playbackEndsAt + 200)) {
+                    var p0 = 0
+                    var k = 0
+                    while (k + 1 < n) {
+                        val v = ((buf[k].toInt() and 0xFF) or (buf[k + 1].toInt() shl 8)).toShort().toInt()
+                        val a = if (v < 0) -v else v
+                        if (a > p0) p0 = a
+                        k += 2
+                    }
+                    if (p0 > BARGE_PEAK) {
+                        // قاطع الكلام: بنوقف الصوت فورًا ونرجّع الإرسال — من غير السيرفر
+                        speaking = false
+                        playbackEndsAt = 0L
+                        flushOut()
+                        TomaLog.line("LIVE", "barge-in", "local | peak=$p0 | ${SystemClock.elapsedRealtime() - startedAt}ms")
+                        com.tamer.toma.voice.VoiceRunner.setPhase("listen")
+                    } else {
+                        micMuted += 1
+                        if (muteSince == 0L) muteSince = SystemClock.elapsedRealtime()
+                        val mutedMs = SystemClock.elapsedRealtime() - muteSince
+                        if (mutedMs > 3000 && !muteLogged) {
+                            muteLogged = true
+                            TomaLog.line(
+                                "LIVE", "mute",
+                                "الرد شغال | ms=$mutedMs | speaking=$speaking | playbackEndsAt=$playbackEndsAt"
+                            )
+                        }
+                        continue
+                    }
+                }
+                if (muteSince != 0L) {
+                    muteSince = 0L
+                    muteLogged = false
                 }
                 if (n <= 0) {
                     micBad += 1
@@ -418,6 +457,7 @@ object LiveSession {
                         i += 2
                     }
                     if (peak > micPeak) micPeak = peak
+                    if (peak > 300) lastAudibleAt = now
                     if (now - micLoggedAt >= 5000) {
                         TomaLog.line(
                             "LIVE", "mic",
@@ -931,6 +971,7 @@ object LiveSession {
                 LiveSession.toolBusy = false
                 LiveSession.sendTextNext = true
                 LiveSession.forceFrame = true
+                TomaLog.line("LIVE", "listen-resumed", "بعد الأداة | mic=${LiveSession.mic != null}")
                 val resp = JSONObject().put(
                     "toolResponse",
                     JSONObject().put(

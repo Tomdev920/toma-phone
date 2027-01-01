@@ -360,6 +360,20 @@ object BubbleController {
         }
     }
 
+    /** اسم الخطوة بالعربي للشريط. */
+    private fun stepAr(kind: String): String = when (kind) {
+        "open_app" -> "فتح تطبيق"
+        "tap" -> "ضغط"
+        "type" -> "كتابة"
+        "scroll" -> "سكرول"
+        "back" -> "رجوع"
+        "home" -> "الرئيسية"
+        "swipe" -> "سحب"
+        "long_press" -> "ضغط مطوّل"
+        "wait" -> "انتظار"
+        else -> kind
+    }
+
     private fun updatePanel(ctx: Context) {
         val p = panel ?: return
         if (permSticky) return
@@ -382,24 +396,39 @@ object BubbleController {
             lastSay = ""
         }
 
-        val showHeard = st.heard.isNotBlank()
-        // في وضع Live بنعرض سطر تومة وهو سامع كمان — النص جاي من السيرفر
-        val showSay = st.lastSay.isNotBlank() &&
-            (!st.listening || com.tamer.toma.live.LiveSession.isActive())
-        if (!showHeard && !showSay) {
+        // سطر واحد صغير: الحالة + اللي سمعه
+        val live = com.tamer.toma.live.LiveSession.isActive()
+        val silentMs = if (live && com.tamer.toma.live.LiveSession.lastAudibleAt > 0L)
+            System.currentTimeMillis() - com.tamer.toma.live.LiveSession.lastAudibleAt else 0L
+        val label = when {
+            live && com.tamer.toma.live.LiveSession.lastAudibleAt > 0L && silentMs > 5000L -> "مش سامعك"
+            st.busy && st.phase == "act" && st.step.isNotBlank() -> "بنفذ: " + stepAr(st.step)
+            st.busy && st.phase == "act" -> "بنفذ"
+            st.busy -> "بفكر"
+            com.tamer.toma.voice.VoiceController.isSpeaking() -> "برد"
+            st.listening || live -> "بسمع"
+            else -> ""
+        }
+        val heardLine = st.heard.trim()
+        val showHeard = heardLine.isNotBlank()
+        val active = live || st.listening || st.busy || com.tamer.toma.voice.VoiceController.isSpeaking()
+        if (label.isBlank() && !showHeard) {
             if (p.visibility != View.GONE) p.visibility = View.GONE
             return
         }
-        // بتختفي لوحدها بعد 6 ثواني من آخر تحديث
-        if (System.currentTimeMillis() - panelShownAt > 6000L) {
+        // الشريط بيفضل ظاهر طول ما فيه جلسة شغالة، وبيختفي بعد 6 ثواني من آخر تحديث لو مفيش
+        if (!active && System.currentTimeMillis() - panelShownAt > 6000L) {
             p.visibility = View.GONE
             return
         }
+        if (active) panelShownAt = System.currentTimeMillis()
 
         val text = buildString {
-            if (showHeard) append("إنت: ").append(st.heard.take(60))
-            if (showHeard && showSay) append("\n")
-            if (showSay) append("تومة: ").append(st.lastSay.take(80))
+            if (label.isNotBlank()) append(label)
+            if (showHeard) {
+                if (label.isNotBlank()) append(" • ")
+                append("«").append(heardLine.take(40)).append("»")
+            }
         }
         p.text = text
         p.visibility = View.VISIBLE

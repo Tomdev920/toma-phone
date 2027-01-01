@@ -228,10 +228,12 @@ object AgentLoop {
                 break
             }
             val started = System.currentTimeMillis()
+            com.tamer.toma.voice.VoiceRunner.setStep(cmd.kind)
             val err = execute(appCtx, svc, cmd, elements)
             TomaLog.line("ACT", cmd.kind, "live | ${System.currentTimeMillis() - started}ms | ${err ?: "ok"}")
             out.append(if (err == null) "${cmd.kind}: ok\n" else "${cmd.kind}: $err\n")
             if (err != null) break
+            com.tamer.toma.voice.VoiceRunner.setStep("")
             awaitQuiet(svc)
             val after = svc.dumpScreen()
             svc.setElements(after)

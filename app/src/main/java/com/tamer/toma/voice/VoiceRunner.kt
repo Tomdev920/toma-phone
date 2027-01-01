@@ -26,6 +26,7 @@ object VoiceRunner {
         val heard: String = "",
         val lastSay: String = "",
         val phase: String = "idle",      // think | act
+        val step: String = "",           // الخطوة اللي بتتنفذ دلوقتي
         val amp: Float = 0f,             // مستوى الصوت من المايك 0..1
         val lastOk: Boolean? = null,
         val lastAt: Long = 0L
@@ -96,6 +97,10 @@ object VoiceRunner {
 
     fun setListening(v: Boolean) {
         state.value = state.value.copy(listening = v)
+    }
+
+    fun setStep(s: String) {
+        state.value = state.value.copy(step = s)
     }
 
     fun setHeard(t: String) {
