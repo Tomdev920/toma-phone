@@ -42,14 +42,18 @@ object TomaLog {
         if (rows.size > maxLines) line(tag, "  …", "و${rows.size - maxLines} سطر كمان")
     }
 
-    fun dump(): String = synchronized(lock) { lines.joinToString("\n") }
+    fun dump(ctx: android.content.Context? = null): String {
+        val body = synchronized(lock) { lines.joinToString("\n") }
+        val crash = ctx?.let { CrashStore.read(it) }.orEmpty()
+        return if (crash.isBlank()) body else "=== آخر كراش مسجّل ===\n$crash\n\n=== اللوج الحالي ===\n$body"
+    }
 
     fun size(): Int = synchronized(lock) { lines.size }
 
     fun clear() = synchronized(lock) { lines.clear() }
 
     fun share(ctx: Context) {
-        val text = dump().ifBlank { "(اللوج فاضي)" }
+        val text = dump(ctx).ifBlank { "(اللوج فاضي)" }
         val i = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "تومة — لوج تطوير")

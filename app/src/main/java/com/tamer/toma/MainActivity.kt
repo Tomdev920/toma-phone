@@ -304,7 +304,7 @@ private fun HomeScreen() {
         // ---- لوج التطوير (مؤقت) ----
         OutlinedButton(
             onClick = {
-                logText = TomaLog.dump().ifBlank { "(اللوج فاضي — نفّذ أمر الأول)" }
+                logText = TomaLog.dump(ctx).ifBlank { "(اللوج فاضي — نفّذ أمر الأول)" }
                 logOpen = true
             },
             modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -350,6 +350,7 @@ private fun HomeScreen() {
                     }) { Text("نسخ") }
                     TextButton(onClick = {
                         TomaLog.clear()
+                        com.tamer.toma.data.CrashStore.clear(ctx)
                         logText = ""
                         logOpen = false
                     }) { Text("مسح", color = Bad) }

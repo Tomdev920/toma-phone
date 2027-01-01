@@ -27,11 +27,18 @@ class TomaAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        if (Prefs.bubbleOn(this)) BubbleController.show(this)
+        // أي خطأ هنا مايقتلش الخدمة — بيتسجّل ونكمّل
+        runCatching {
+            if (Prefs.bubbleOn(this)) BubbleController.show(this)
+        }.onFailure { TomaLog.line("BUBBLE", "show-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
+        TomaLog.line("A11Y", "connected", "")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // مش محتاجين نتتبع الأحداث — بنقرا الشاشة وقت الطلب.
+        // بس أي استثناء هنا بيقتل الخدمة، فبنلمّه ونسجّله.
+        runCatching { event?.eventType }
+            .onFailure { TomaLog.line("A11Y", "event-error", (it.message ?: "").take(100)) }
     }
 
     override fun onInterrupt() = Unit
@@ -90,10 +97,15 @@ class TomaAccessibilityService : AccessibilityService() {
 
     /** قراءة الشاشة الحالية كقايمة عناصر. */
     fun dumpScreen(): List<UiElement> {
-        val root: AccessibilityNodeInfo? = runCatching { rootInActiveWindow }.getOrNull()
-        val list = ScreenDump.collect(root)
-        lastElements = list
-        return list
+        return runCatching {
+            val root: AccessibilityNodeInfo? = runCatching { rootInActiveWindow }.getOrNull()
+            val list = ScreenDump.collect(root)
+            lastElements = list
+            list
+        }.getOrElse {
+            TomaLog.line("A11Y", "dump-failed", (it.message ?: it.javaClass.simpleName).take(120))
+            lastElements
+        }
     }
 
     /** ضغط في نص العنصر رقم index من آخر قراءة. بيرجّع false لو مش موجود. */

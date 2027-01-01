@@ -1,0 +1,45 @@
+package com.tamer.toma
+
+import android.app.Application
+import com.tamer.toma.data.CrashStore
+import com.tamer.toma.data.TomaLog
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * بيمسك أي كراش قبل ما العملية تموت: بيكتب الـstack كامل + الوقت + آخر سطور اللوج
+ * في ملف، ويظهر أول حاجة في لوج التطوير بعد كده. مفيش بلع للأخطاء —
+ * بيكتب وينادي المعالج القديم زي ما هو.
+ */
+class TomaApp : Application() {
+
+    override fun onCreate() {
+        super.onCreate()
+        installCrashHandler()
+        TomaLog.line("APP", "start", "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+    }
+
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val trace = error.stackTraceToString().take(12_000)
+                val tail = TomaLog.dump().takeLast(4000)
+                val body = buildString {
+                    append("=== كراش $stamp ===\n")
+                    append("thread: ${thread.name}\n")
+                    append("type: ${error.javaClass.name}\n")
+                    append("message: ${error.message}\n\n")
+                    append(trace)
+                    append("\n\n--- آخر اللوج قبل الكراش ---\n")
+                    append(tail)
+                }
+                CrashStore.save(applicationContext, body)
+                TomaLog.line("CRASH", error.javaClass.simpleName, error.message?.take(120).orEmpty())
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+}
