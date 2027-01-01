@@ -121,6 +121,7 @@ object LiveSession {
     @Volatile private var probed = false
     @Volatile private var rollingMax = 0
     @Volatile private var zeroSince = 0L
+    @Volatile private var raw5Max = 0
     @Volatile private var zeroReported = false
     @Volatile private var audioFirstLogged = false
     private var savedMusicVolume = -1
@@ -472,21 +473,8 @@ object LiveSession {
             stop("المايك مش متاح")
             return
         }
-        // الصدى بالهاردوير بس: AEC وNS على نفس الجلسة
-        val aecOn = runCatching {
-            if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
-                aec = android.media.audiofx.AcousticEchoCanceler.create(opened.audioSessionId)?.also { it.enabled = true }
-                aec?.enabled == true
-            } else false
-        }.getOrDefault(false)
-        val nsOn = runCatching {
-            if (android.media.audiofx.NoiseSuppressor.isAvailable()) {
-                ns = android.media.audiofx.NoiseSuppressor.create(opened.audioSessionId)?.also { it.enabled = true }
-                ns?.enabled == true
-            } else false
-        }.getOrDefault(false)
-        if (aecOn) TomaLog.line("AEC", "on", "ns=$nsOn")
-        else TomaLog.line("AEC", "off", "echo-risk | ns=$nsOn")
+        // مفيش أي مؤثر صوتي في البيلد ده: عايزين نعرف إذا كان AEC هو اللي بيمسح صوته
+        TomaLog.line("AEC", "off", "by-request")
         mic = opened
         micStartedAt = SystemClock.elapsedRealtime()
         TomaLog.line(
@@ -567,8 +555,11 @@ object LiveSession {
                         gi += 2
                     }
                     if (gPeak > micPeak) micPeak = gPeak
+                    if (peak > raw5Max) raw5Max = peak
                     if (now - micLoggedAt >= 5000) {
                         TomaLog.line("MIC", "read", "n=$n | raw-peak=$peak | gain=x${fmtGain()}")
+                        TomaLog.line("MIC", "raw5", "max=$raw5Max | gain=0")
+                        raw5Max = 0
                         micLoggedAt = now
                     }
                     // مفيش بوابة ومفيش أرضية: كل فريم بيرجع من الريكوردر بيتبعت.
