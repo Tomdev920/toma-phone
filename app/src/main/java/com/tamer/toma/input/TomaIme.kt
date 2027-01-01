@@ -24,9 +24,19 @@ class TomaIme : InputMethodService() {
          * لو الخانة مش ماسكة التركيز بنرجّع false ونكمّل بـACTION_SET_TEXT،
          * عشان ما نكتبش في خانة غير اللي الموديل اختارها.
          */
+        /** الكيبورد بتاعنا متفعّل فعلًا؟ (بنقرا القايمة، مش بنستنى حاجة) */
+        fun isEnabled(ctx: android.content.Context): Boolean {
+            val enabled = android.provider.Settings.Secure.getString(
+                ctx.contentResolver, android.provider.Settings.Secure.ENABLED_INPUT_METHODS
+            ).orEmpty()
+            val id = "${ctx.packageName}/${TomaIme::class.java.name}"
+            return enabled.contains(id)
+        }
+
         fun commit(node: AccessibilityNodeInfo, text: String): Boolean {
             val ime = instance ?: return false
             if (!isReady()) return false
+            if (!isEnabled(node.context)) return false
             if (!node.isEditable) return false
             val focused = runCatching { node.isFocused }.getOrDefault(false)
             if (!focused) return false

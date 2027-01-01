@@ -218,17 +218,17 @@ class TomaAccessibilityService : AccessibilityService() {
                 text
             )
         }
-        // ١) InputMethod بتاعنا لو مفعّل — أنضف من ACTION_SET_TEXT في WebView وكومبوز
-        val byIme = com.tamer.toma.input.TomaIme.commit(target, text)
-        if (byIme) {
-            TomaLog.line("TYPE", "ime", "index=$index | chars=${text.length}")
-            return true
-        }
+        // ٠.١٨.٠ زي ما هو: ACTION_SET_TEXT الأول
         val set = runCatching {
             target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         }.getOrDefault(false)
         TomaLog.line("TYPE", "set-text", "index=$index | ok=$set | chars=${text.length}")
         if (set) return true
+        // اختياري: كيبورد تومة لو هو مفعّل فعلًا (مفيش انتظار ولا binding)
+        if (com.tamer.toma.input.TomaIme.commit(target, text)) {
+            TomaLog.line("TYPE", "ime", "index=$index | chars=${text.length}")
+            return true
+        }
         // بديل: نركّز الخانة ونلصق من الحافظة
         return runCatching {
             target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
