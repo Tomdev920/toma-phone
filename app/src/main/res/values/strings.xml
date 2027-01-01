@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">تومة</string>
+    <string name="accessibility_label">تومة — التحكم في الموبايل</string>
+    <string name="accessibility_description">تومة بتقرا اللي على الشاشة عشان تنفّذ طلبك (تفتح تطبيق، تدوس على زرار، تعمل سكرول). مفيش حاجة بتتبعت لحد غير طلبك وقايمة العناصر.</string>
+</resources>

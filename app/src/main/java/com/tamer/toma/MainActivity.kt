@@ -1,0 +1,285 @@
+package com.tamer.toma
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import com.tamer.toma.access.AgentLoop
+import com.tamer.toma.access.TomaAccessibilityService
+import com.tamer.toma.data.CommandLog
+import com.tamer.toma.data.Prefs
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val Bg = Color(0xFFFDF7F0)
+private val Card = Color(0xFFFFFFFF)
+private val Line = Color(0xFFEFE3D6)
+private val Ink = Color(0xFF2A2320)
+private val Soft = Color(0xFF7A6A60)
+private val Accent = Color(0xFFE07A3F)
+private val AccentDeep = Color(0xFFB4531F)
+private val Good = Color(0xFF2E7D4F)
+private val Bad = Color(0xFFB3261E)
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Surface(color = Bg, modifier = Modifier.fillMaxSize()) {
+                        HomeScreen()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // الحالة بتتقرا كل مرة ترجع للتطبيق — مفيش طريقة نعرف بيها غير كده.
+        a11yTick.value = a11yTick.value + 1
+    }
+}
+
+private val a11yTick = mutableStateOf(0)
+
+@Composable
+private fun HomeScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tick by a11yTick
+
+    var brainUrl by remember { mutableStateOf(Prefs.brainUrl(ctx)) }
+    var brainKey by remember { mutableStateOf(Prefs.brainKey(ctx)) }
+    var geminiKey by remember { mutableStateOf(Prefs.geminiKey(ctx)) }
+    var bubbleOn by remember { mutableStateOf(Prefs.bubbleOn(ctx)) }
+    var command by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var lastResult by remember { mutableStateOf("") }
+    var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
+
+    val a11yOn = remember(tick) { TomaAccessibilityService.isConnected() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(Modifier.height(24.dp))
+        Text("تومة", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Text(
+            "بتشوف الشاشة وتنفّذ طلبك — مش بتخمّن",
+            fontSize = 14.sp, color = Soft, textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(20.dp))
+
+        // ---- حالة خدمة الوصول ----
+        A11yCard()
+        Spacer(Modifier.height(14.dp))
+
+        // ---- الإعدادات ----
+        SectionCard("الإعدادات") {
+            Field("عنوان العقل (Brain URL)", brainUrl, { brainUrl = it })
+            Field("مفتاح العقل", brainKey, { brainKey = it })
+            Field("مفتاح Gemini", geminiKey, { geminiKey = it })
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("الفقاعة العايمة", color = Ink, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = bubbleOn,
+                    onCheckedChange = { on ->
+                        bubbleOn = on
+                        Prefs.setBubble(ctx, on)
+                        val svc = TomaAccessibilityService.instance
+                        if (svc != null) {
+                            if (on) com.tamer.toma.access.BubbleController.show(svc)
+                            else com.tamer.toma.access.BubbleController.hide(svc)
+                        }
+                    }
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    Prefs.save(ctx, brainUrl, brainKey, geminiKey)
+                    lastResult = "اتحفظت الإعدادات ✓"
+                },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentDeep, contentColor = Color.White)
+            ) { Text("حفظ", fontWeight = FontWeight.Bold) }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ---- الأمر ----
+        SectionCard("قولّها تعمل إيه") {
+            OutlinedTextField(
+                value = command,
+                onValueChange = { command = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("مثال: افتح يوتيوب واعمل سكرول تحت") },
+                minLines = 2,
+                shape = RoundedCornerShape(14.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    if (command.isBlank() || busy) return@Button
+                    val text = command.trim()
+                    busy = true
+                    lastResult = ""
+                    scope.launch {
+                        val res = AgentLoop.run(ctx, text)
+                        lastResult = res.say
+                        commands = CommandLog.add(ctx, text, res.say, res.ok)
+                        busy = false
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White)
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(if (busy) "بتنفّذ..." else "نفّذ", fontWeight = FontWeight.Bold)
+            }
+            if (lastResult.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(lastResult, color = Ink, fontSize = 14.sp)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // ---- آخر الأوامر ----
+        SectionCard("آخر الأوامر") {
+            if (commands.isEmpty()) {
+                Text("لسه مفيش أوامر.", color = Soft, fontSize = 13.sp)
+            } else {
+                commands.take(10).forEach { c ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text(c.request, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${time(c.ts)} · ${c.result}",
+                            color = if (c.ok) Good else Bad,
+                            fontSize = 12.sp
+                        )
+                        HorizontalDivider(color = Line, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun A11yCard() {
+    val ctx = LocalContext.current
+    val on = TomaAccessibilityService.isConnected()
+    Surface(
+        color = Card,
+        shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(10.dp)
+                        .background(if (on) Good else Bad, RoundedCornerShape(999.dp))
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (on) "خدمة الوصول شغالة" else "خدمة الوصول مقفولة",
+                    color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (on) "تومة تقدر تقرا الشاشة وتلمس بدالك."
+                else "من غيرها تومة مش هتقدر تشوف الشاشة ولا تدوس. فعّلها من إعدادات أندرويد.",
+                color = Soft, fontSize = 13.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) { Text(if (on) "إعدادات الوصول" else "فعّل خدمة تومة", color = AccentDeep, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        color = Card,
+        shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.height(10.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp)
+    )
+    Spacer(Modifier.height(8.dp))
+}
+
+private fun time(ts: Long): String =
+    SimpleDateFormat("HH:mm", Locale.US).format(Date(ts))

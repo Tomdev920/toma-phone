@@ -1,0 +1,64 @@
+package com.tamer.toma.access
+
+import android.content.Context
+import com.tamer.toma.data.Planner
+import com.tamer.toma.data.TomaLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * الحلقة: نقرا الشاشة → الموديل يختار → ننفّذ → نقرا تاني → لحد ما يخلص أو نقف.
+ * الموديل هو اللي بيقرر، إحنا بننفّذ بس، وسقف الخطوات صغير عن قصد.
+ */
+object AgentLoop {
+    data class Result(val ok: Boolean, val say: String, val steps: Int)
+
+    private const val MAX_STEPS = 5
+    private const val SETTLE_MS = 700L
+
+    suspend fun run(ctx: Context, request: String): Result = withContext(Dispatchers.Default) {
+        val svc = TomaAccessibilityService.instance
+            ?: return@withContext Result(false, "خدمة الوصول مش شغالة — فعّلها من إعدادات أندرويد الأول", 0)
+        val history = ArrayList<String>()
+        var lastSay = ""
+        for (step in 1..MAX_STEPS) {
+            val elements = svc.dumpScreen()
+            TomaLog.line("SCREEN", "dump", "elements=${elements.size} | step=$step")
+            val plan = Planner.plan(ctx, request, ScreenDump.render(elements), history)
+                ?: return@withContext Result(false, "مش قادر أوصل للموديل — راجع مفتاح Gemini", step)
+            lastSay = plan.say
+            TomaLog.line("PLAN", plan.action, "index=${plan.index} | app=${plan.app} | ${plan.say.take(60)}")
+            when (plan.action) {
+                "done" -> return@withContext Result(true, plan.say.ifBlank { "خلصت" }, step)
+                "fail" -> return@withContext Result(false, plan.say.ifBlank { "مش لاقي اللي إنت عايزه على الشاشة" }, step)
+                "open_app" -> {
+                    val ok = svc.openApp(plan.app)
+                    history.add("فتحت «${plan.app}» → ${if (ok) "اتفتح" else "مش لاقي التطبيق"}")
+                    if (!ok) return@withContext Result(false, "مش لاقي تطبيق اسمه «${plan.app}»", step)
+                }
+                "tap" -> {
+                    val el = elements.getOrNull(plan.index)
+                    if (el == null) {
+                        history.add("ضغط على عنصر ${plan.index} → مش موجود")
+                        return@withContext Result(false, "العنصر اللي اخترته مش موجود على الشاشة", step)
+                    }
+                    val ok = svc.tapElement(plan.index)
+                    history.add("ضغطت على «${el.label}» → ${if (ok) "تم" else "فشل"}")
+                    if (!ok) return@withContext Result(false, "مقدرتش أضغط على «${el.label}»", step)
+                }
+                "scroll" -> {
+                    val ok = svc.scroll(plan.direction)
+                    history.add("سكرول ${plan.direction} → ${if (ok) "تم" else "فشل"}")
+                }
+                "back" -> {
+                    svc.goBack()
+                    history.add("رجعت لورا")
+                }
+                else -> history.add("${plan.action} → أكشن مش معروف")
+            }
+            delay(SETTLE_MS)
+        }
+        Result(false, lastSay.ifBlank { "وصلت لآخر خطوة مسموحة من غير ما أخلص" }, MAX_STEPS)
+    }
+}
