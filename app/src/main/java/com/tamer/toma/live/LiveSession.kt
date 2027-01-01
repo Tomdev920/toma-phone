@@ -88,6 +88,7 @@ object LiveSession {
         VoiceRunner.setListening(true)
         VoiceRunner.setPhase("think")
 
+        TomaLog.line("LIVE", "url", WS_BASE)
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
         ws = http.newWebSocket(req, Listener(model))
         startMic(app)
@@ -119,8 +120,12 @@ object LiveSession {
     /** موديل Live المتاح للمفتاح، أو null. */
     private fun liveModel(ctx: Context, key: String): String? {
         val models = com.tamer.toma.data.Planner.listModels(key)
-        val hit = models.firstOrNull { it.id.contains("live", true) }
-        TomaLog.line("LIVE", "model", hit?.id ?: "none")
+        // الموديل الصح هو اللي بيعلن bidiGenerateContent — مش أي اسم فيه live
+        val hit = models.firstOrNull { it.bidi }
+        TomaLog.line(
+            "LIVE", "model",
+            "${hit?.id ?: "none"} | live=${models.count { it.bidi }} | total=${models.size}"
+        )
         return hit?.id
     }
 

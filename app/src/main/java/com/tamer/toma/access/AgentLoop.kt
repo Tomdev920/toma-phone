@@ -173,10 +173,22 @@ object AgentLoop {
 
                 // ٣) بدل التأخير الثابت: بنستنى الشاشة تهدى
                 if (svc != null && cmd.kind !in setOf("open_link", "notify", "alarm", "timer", "reminder")) {
+                    // بعد فتح تطبيق: بنستنى الباكدج يبقى قدامنا قبل ما نقارن الشاشة
+                    if (cmd.kind == "open_app") {
+                        val want = cmd.text.trim()
+                        val until = System.currentTimeMillis() + 2500
+                        while (System.currentTimeMillis() < until && svc.currentPackage() != want) {
+                            delay(100)
+                        }
+                        TomaLog.line("SCREEN", "pkg-wait", "want=$want | now=${svc.currentPackage()}")
+                    }
                     awaitQuiet(svc)
                     val after = svc.dumpScreen()
                     svc.setElements(after)
-                    val (d, _) = diff(elements, after)
+                    val pkgChanged = svc.currentPackage() != pkg
+                    val (d0, _) = diff(elements, after)
+                    val d = if (pkgChanged && d0 == "الشاشة زي ما هي")
+                        "الشاشة اتغيرت: بقينا في ${svc.currentPackage()}" else d0
                     diffLine = d
                     previousScreen = signature(svc.currentPackage(), elements)
                     elements = after
@@ -274,9 +286,12 @@ object AgentLoop {
                     "مقدرتش أعمل ${cmd.kind}" else null
             }
             "open_app" -> {
-                val known = AppIndex.all(ctx.packageManager).firstOrNull { it.pkg == cmd.text.trim() }
-                if (known == null) return "التطبيق «${cmd.text}» مش متسطّب على الجهاز"
-                if (!s.launchPackage(known.pkg)) "مقدرتش أفتح «${known.label}»" else null
+                // من غير ما نستنى فهرس التطبيقات: الإنتنت على طول، والتحقق بعدين
+                val pkg = cmd.text.trim()
+                val started = System.currentTimeMillis()
+                val ok = s.launchPackage(pkg)
+                TomaLog.line("ACT", "open_app", "launch=$ok | ${System.currentTimeMillis() - started}ms")
+                if (!ok) "مقدرتش أفتح «$pkg»" else null
             }
             else -> null
         }

@@ -16,11 +16,12 @@ data class UiElement(
     val clickable: Boolean,
     val scrollable: Boolean,
     val editable: Boolean,
-    val hint: String = ""
+    val hint: String = "",
+    val id: String = ""
 ) {
     /** الاسم: النص، وإلا الوصف، وإلا الـhint، وإلا اسم عام حسب نوع العنصر. */
     val label: String
-        get() = text.ifBlank { desc }.ifBlank { hint }
+        get() = text.ifBlank { desc }.ifBlank { hint }.ifBlank { id }
             .ifBlank { if (editable) "خانة كتابة" else if (clickable) "زرار" else cls.substringAfterLast('.') }
 
     /** سطر مضغوط للموديل: رقم | نص | كلاس | حدود | أعلام. */
@@ -56,6 +57,9 @@ object ScreenDump {
             val scrollable = runCatching { node.isScrollable }.getOrDefault(false)
             val editable = runCatching { node.isEditable }.getOrDefault(false)
             val hint = runCatching { node.hintText?.toString()?.trim().orEmpty() }.getOrDefault("")
+            val viewId = runCatching {
+                node.viewIdResourceName.orEmpty().substringAfterLast('/').replace('_', ' ').trim()
+            }.getOrDefault("")
             val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
             // خانة فاضية مفيهاش نص ولا وصف — الـhint هو اللي بيعرّفها،
             // والأزرار اللي عليها أيقونة بس مفيهاش نص خالص. الحالتين كانوا بيتشالوا من القايمة.
@@ -72,7 +76,8 @@ object ScreenDump {
                             clickable = clickable,
                             scrollable = scrollable,
                             editable = editable,
-                            hint = hint
+                            hint = hint,
+                            id = viewId
                         )
                     )
                 }

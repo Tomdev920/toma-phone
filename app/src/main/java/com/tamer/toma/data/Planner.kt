@@ -50,7 +50,7 @@ object Planner {
 
     /** نجاح أو فشل بسبب مكتوب — مفيش صندوق أسود. */
     /** موديل زي ما جوجل بترجّعه: id للنداء، واسم ودود للعرض. */
-    data class Model(val id: String, val display: String)
+    data class Model(val id: String, val display: String, val bidi: Boolean = false)
 
     /** آخر موديل رد فعلًا — بتتعرض في الشاشة. */
     val modelLabel = androidx.compose.runtime.mutableStateOf("")
@@ -424,12 +424,14 @@ object Planner {
                     val methods = m.optJSONArray("supportedGenerationMethods")
                     val canGenerate = methods == null || (0 until methods.length())
                         .any { methods.optString(it).equals("generateContent", true) }
-                    if (!canGenerate) continue
+                    val canBidi = methods != null && (0 until methods.length())
+                        .any { methods.optString(it).equals("bidiGenerateContent", true) }
+                    if (!canGenerate && !canBidi) continue
                     val id = m.optString("name").removePrefix("models/")
                     val display = m.optString("displayName").ifBlank { id }
-                    out.add(Model(id, display))
+                    out.add(Model(id, display, canBidi))
                 }
-                TomaLog.line("PLAN", "models", "count=${out.size}")
+                TomaLog.line("PLAN", "models", "count=${out.size} | live=${out.count { it.bidi }}")
                 cachedModels = out
                 modelsAt = System.currentTimeMillis()
                 writeModelsDisk(out)
