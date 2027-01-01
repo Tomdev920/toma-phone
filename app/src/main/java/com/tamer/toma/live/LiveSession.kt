@@ -295,7 +295,7 @@ object LiveSession {
         }.getOrNull() ?: return null
         runCatching { t.play() }
         out = t
-        TomaLog.line("LIVE", "play", "created | rate=$OUT_RATE | channels=1 | buf=${t.bufferSizeInBytes}")
+        TomaLog.line("LIVE", "play", "created | rate=$OUT_RATE | channels=1")
         return t
     }
 
@@ -459,6 +459,11 @@ object LiveSession {
         override fun onMessage(webSocket: WebSocket, text: String) {
             LiveSession.lastActivity = SystemClock.elapsedRealtime()
             frames += 1
+            if (!firstFrameLogged) {
+                firstFrameLogged = true
+                TomaLog.line("LIVE", "first-frame", text.take(320))
+            }
+            val o = runCatching { JSONObject(text) }.getOrNull() ?: return
             val kind = when {
                 o.has("setupComplete") -> "setupComplete"
                 o.has("toolCall") -> "toolCall"
@@ -471,11 +476,6 @@ object LiveSession {
                 else -> "other:${o.keys().asSequence().toList()}"
             }
             TomaLog.line("LIVE", "frame", "#$frames | $kind | ${text.length}B")
-            if (!firstFrameLogged) {
-                firstFrameLogged = true
-                TomaLog.line("LIVE", "first-frame", text.take(320))
-            }
-            val o = runCatching { JSONObject(text) }.getOrNull() ?: return
             if (o.has("setupComplete")) {
                 ready = true
                 TomaLog.line("LIVE", "setup-complete", "${SystemClock.elapsedRealtime() - LiveSession.openAt}ms من الفتح")
