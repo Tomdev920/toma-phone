@@ -1,19 +1,23 @@
 package com.tamer.toma.data
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
@@ -22,11 +26,18 @@ import android.telephony.SmsManager
 import android.view.KeyEvent
 import com.tamer.toma.MainActivity
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * الأكشنات المباشرة: بتروح لهدفها من غير ما تلمس الشاشة —
  * إنتنت للنظام أو API. لو الطريق المباشر مش متاح (إذن ناقص أو أندرويد
  * مش بيسمح)، بنقول الحقيقة بالمصري بدل ما نتظاهر إنها اتعملت.
+ *
+ * قاعدة صارمة: مفيش «تم» من غير ما نقرا النتيجة من النظام.
+ * قبول الإنتنت مش دليل إن الحاجة اتعملت — بنتأكد بعدها ونقول اللي شفناه.
  */
 object DirectActions {
 
@@ -41,10 +52,17 @@ object DirectActions {
 
     fun run(ctx: Context, p: Planner.Plan): Res {
         val app = ctx.applicationContext
+        val key = dedupeKey(p)
+        if (key != null && isRepeat(app, key)) {
+            val say = repeatSay(p)
+            TomaLog.line("PATH", "direct", "${p.action} | ok=true | repeat | $say")
+            return Res(true, say)
+        }
         val res = runCatching { dispatch(app, p) }.getOrElse {
             Res(false, "مقدرتش أنفّذ «${p.action}»: ${(it.message ?: it.javaClass.simpleName).take(60)}")
         }
-        TomaLog.line("PATH", "direct", "${p.action} | ok=${res.ok} | ${res.say.take(70)}")
+        if (key != null && res.ok) remember(app, key)
+        TomaLog.line("PATH", "direct", "${p.action} | ok=${res.ok} | ${res.say.take(80)}")
         return res
     }
 
@@ -61,12 +79,102 @@ object DirectActions {
         else -> Res(false, "أكشن مش معروف: ${p.action}")
     }
 
+    // ---------- منع التكرار ----------
+
+    private const val DEDUPE_WINDOW_MS = 10 * 60_000L
+
+    private fun dedupeKey(p: Planner.Plan): String? = when (p.action) {
+        "set_alarm" -> "alarm|${p.hour}:${p.minute.coerceAtLeast(0)}"
+        "set_timer" -> "timer|${timerSeconds(p)}"
+        "reminder" -> "reminder|${p.title.ifBlank { p.text }}|${p.hour}:${p.minute}"
+        "send_sms" -> "sms|${p.number.ifBlank { p.contact }}|${p.text.take(40)}"
+        "call" -> "call|${p.number.ifBlank { p.contact }}"
+        "notify" -> "notify|${p.title}|${p.text.take(40)}"
+        else -> null
+    }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("toma_direct", Context.MODE_PRIVATE)
+
+    private fun isRepeat(ctx: Context, key: String): Boolean {
+        val stored = prefs(ctx).getString("last_key", "").orEmpty()
+        val at = prefs(ctx).getLong("last_at", 0L)
+        return stored == key && System.currentTimeMillis() - at < DEDUPE_WINDOW_MS
+    }
+
+    private fun remember(ctx: Context, key: String) {
+        prefs(ctx).edit().putString("last_key", key)
+            .putLong("last_at", System.currentTimeMillis()).apply()
+    }
+
+    private fun repeatSay(p: Planner.Plan): String = when (p.action) {
+        "set_alarm" -> "المنبه ${hhm(p.hour, p.minute)} متظبط قبل كده — مش هضيفه تاني"
+        "set_timer" -> "المؤقت شغال من شوية — مش هشغله تاني"
+        "reminder" -> "التذكير ده موجود من شوية — مش هضيفه تاني"
+        "send_sms" -> "الرسالة دي اتبعتت من شوية — مش هبعتها تاني"
+        "call" -> "لسه اتصلت بيه من شوية — مش هعيد"
+        "notify" -> "الإشعار ده اتحط من شوية"
+        else -> "اتعمل قبل كده من شوية"
+    }
+
+    // ---------- قراءة الحقيقة من النظام ----------
+
+    private fun normDigits(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (ch in s) {
+            sb.append(
+                when (ch) {
+                    in '\u0660'..'\u0669' -> ('0' + (ch - '\u0660'))
+                    in '\u06F0'..'\u06F9' -> ('0' + (ch - '\u06F0'))
+                    else -> ch
+                }
+            )
+        }
+        return sb.toString()
+    }
+
+    private fun hhm(h: Int, m: Int): String = "$h:${m.toString().padStart(2, '0')}"
+
+    /** اللي النظام بيقوله عن أقرب منبه: نص الإعدادات + وقت الـAlarmManager. */
+    private fun readNextAlarm(ctx: Context): Triple<String, Long, String> {
+        val formatted = runCatching {
+            Settings.System.getString(ctx.contentResolver, Settings.System.NEXT_ALARM_FORMATTED).orEmpty()
+        }.getOrDefault("")
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val info = runCatching { am?.nextAlarmClock }.getOrNull()
+        val trigger = info?.triggerTime ?: 0L
+        val who = runCatching { info?.showIntent?.creatorPackage.orEmpty() }.getOrDefault("")
+        return Triple(formatted, trigger, who)
+    }
+
+    /** بيشوف هل المنبه المطلوب ظاهر فعلًا في النظام. */
+    private fun alarmVisible(ctx: Context, hour: Int, minute: Int): Boolean {
+        val (formatted, trigger, _) = readNextAlarm(ctx)
+        val txt = normDigits(formatted)
+        val nums = Regex("(\\d{1,2})\\s*[:.]\\s*(\\d{2})").findAll(txt).map {
+            it.groupValues[1].toInt() to it.groupValues[2].toInt()
+        }.toList()
+        val textHit = nums.any { (h, m) -> m == minute && (h == hour || (h % 12) == (hour % 12) && h in 1..12) }
+        var clockHit = false
+        if (trigger > 0) {
+            val c = Calendar.getInstance().apply { timeInMillis = trigger }
+            clockHit = c.get(Calendar.MINUTE) == minute &&
+                (c.get(Calendar.HOUR_OF_DAY) == hour || c.get(Calendar.HOUR) % 12 == hour % 12)
+        }
+        TomaLog.line("NEXTV", "alarm", "want=${hhm(hour, minute)} | settings='${txt.take(40)}' | trigger=$trigger | text=$textHit | clock=$clockHit")
+        return textHit || clockHit
+    }
+
+    private fun timerSeconds(p: Planner.Plan): Int {
+        var secs = p.seconds
+        if (secs <= 0 && p.minute > 0) secs = p.minute * 60
+        if (secs <= 0 && p.hour > 0) secs = p.hour * 3600
+        return secs
+    }
+
     // ---------- الإذونات ----------
 
     private fun has(ctx: Context, perm: String): Boolean =
-        runCatching {
-            ctx.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
+        runCatching { ctx.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
 
     private fun permName(perm: String): String = when (perm) {
         Manifest.permission.CALL_PHONE -> "المكالمات"
@@ -103,28 +211,49 @@ object DirectActions {
             false
         }
 
-    // ---------- المنبه والمؤقت ----------
+    // ---------- المنبه ----------
 
     private fun setAlarm(ctx: Context, p: Planner.Plan): Res {
         val h = p.hour
         val m = p.minute.coerceAtLeast(0)
         if (h < 0 || h > 23) return Res(false, "محتاج أعرف الساعة كام (0-23) عشان أضبط المنبه")
         val label = p.label.ifBlank { p.title }.ifBlank { "منبه من تومة" }
-        val i = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+        val base = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, h)
             putExtra(AlarmClock.EXTRA_MINUTES, m)
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
         }
-        val ok = open(ctx, i)
-        return if (ok) Res(true, "ظبطت منبه $h:${m.toString().padStart(2, '0')} — $label")
-        else Res(false, "مفيش تطبيق منبه على الجهاز ياخد الأمر")
+        // ١) الطلب الصامت
+        val silent = Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        if (!open(ctx, silent)) return Res(false, "مفيش تطبيق منبه على الجهاز ياخد الأمر")
+
+        // ٢) بنقرا الحقيقة: المنبه ظهر ولا لأ
+        var seen = false
+        for (i in 0 until 6) {
+            Thread.sleep(400)
+            if (alarmVisible(ctx, h, m)) {
+                seen = true
+                break
+            }
+        }
+        if (seen) return Res(true, "ظبطت منبه ${hhm(h, m)} — والجهاز أكّده في قايمة المنبهات")
+
+        // ٣) مش ظاهر: بنفتح محرر الساعة على الوقت بدل ما نكدب
+        val editor = Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        val fg = foregroundPkg()
+        val clockAlreadyOpen = fg.contains("clock") || fg.contains("deskclock")
+        val opened = if (clockAlreadyOpen) true else open(ctx, editor)
+        TomaLog.line("NEXTV", "alarm-editor", "fg=$fg | clockOpen=$clockAlreadyOpen | opened=$opened")
+        return if (opened) Res(
+            false,
+            "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة — فتحت لك ساعة الجهاز على ${hhm(h, m)}، دوس حفظ"
+        ) else Res(false, "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة")
     }
 
+    // ---------- المؤقت ----------
+
     private fun setTimer(ctx: Context, p: Planner.Plan): Res {
-        var secs = p.seconds
-        if (secs <= 0 && p.minute > 0) secs = p.minute * 60
-        if (secs <= 0 && p.hour > 0) secs = p.hour * 3600
+        val secs = timerSeconds(p)
         if (secs <= 0) return Res(false, "محتاج أعرف المؤقت كام ثانية/دقيقة")
         val label = p.label.ifBlank { p.title }.ifBlank { "مؤقت من تومة" }
         val i = Intent(AlarmClock.ACTION_SET_TIMER).apply {
@@ -132,13 +261,39 @@ object DirectActions {
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
         }
-        val ok = open(ctx, i)
+        if (!open(ctx, i)) return Res(false, "مفيش تطبيق مؤقت على الجهاز ياخد الأمر")
         val human = if (secs % 60 == 0) "${secs / 60} دقيقة" else "$secs ثانية"
-        return if (ok) Res(true, "شغّلت مؤقت $human — $label")
-        else Res(false, "مفيش تطبيق مؤقت على الجهاز ياخد الأمر")
+
+        // المؤقت مش بيظهر في أي API مقروء — بنتأكد بس لو الساعة قدامنا
+        val onClock = foregroundLooksLikeClock(ctx)
+        if (onClock) {
+            Thread.sleep(1200)
+            val screen = dumpForeground(ctx)
+            val hit = screen.contains("$secs") || screen.contains(human.take(3))
+            TomaLog.line("NEXTV", "timer", "secs=$secs | onClock=true | hit=$hit")
+            return if (hit) Res(true, "شغّلت مؤقت $human — وشوفته على الساعة")
+            else Res(false, "قبلت الأمر بس مش لاقي المؤقت على شاشة الساعة — بص على الساعة")
+        }
+        TomaLog.line("NEXTV", "timer", "secs=$secs | onClock=false | unverified")
+        return Res(true, "شغّلت مؤقت $human — أندرويد مش بيسمحلي أقراه من بره، لو مش باين في الساعة قولي")
     }
 
-    /** تذكير: بنفتح محرر التقويم جاهز — الحفظ بضغطة من تامر. */
+    private fun foregroundLooksLikeClock(ctx: Context): Boolean {
+        val pkg = foregroundPkg()
+        return pkg.contains("clock") || pkg.contains("deskclock") || pkg.contains("clockpackage")
+    }
+
+    private fun foregroundPkg(): String =
+        runCatching { com.tamer.toma.access.TomaAccessibilityService.instance?.currentPackage().orEmpty() }
+            .getOrDefault("")
+
+    private fun dumpForeground(ctx: Context): String = runCatching {
+        com.tamer.toma.access.TomaAccessibilityService.instance?.dumpScreen()
+            ?.joinToString(" ") { it.label } ?: ""
+    }.getOrDefault("")
+
+    // ---------- التذكير ----------
+
     private fun reminder(ctx: Context, p: Planner.Plan): Res {
         val title = p.title.ifBlank { p.text }.ifBlank { p.label }.ifBlank { "تذكير من تومة" }
         val cal = Calendar.getInstance()
@@ -162,8 +317,9 @@ object DirectActions {
             putExtra(CalendarContract.Reminders.MINUTES, 0)
         }
         val ok = open(ctx, i)
-        val when_ = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("ar", "EG")).format(cal.time)
-        return if (ok) Res(true, "فتحت التقويم على «$title» الساعة $when_ — دوس حفظ وخلاص")
+        val whenTxt = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("ar", "EG")).format(cal.time)
+        // محرر التقويم بيفتح جاهز — الحفظ بضغطة من تامر، ومش بندّعي إنه اتحفظ
+        return if (ok) Res(true, "فتحت التقويم على «$title» الساعة $whenTxt — دوس حفظ وخلاص")
         else Res(false, "مفيش تطبيق تقويم على الجهاز")
     }
 
@@ -174,7 +330,6 @@ object DirectActions {
         if (raw.isEmpty()) return null
         val digits = raw.filter { it.isDigit() || it == '+' }
         if (digits.length >= 5) return digits to true
-        // اسم → جهات الاتصال (محتاج إذن)
         if (!has(ctx, Manifest.permission.READ_CONTACTS)) return raw to false
         val uri = Uri.withAppendedPath(
             ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI,
@@ -198,17 +353,29 @@ object DirectActions {
     private fun call(ctx: Context, p: Planner.Plan): Res {
         val found = resolveNumber(ctx, p) ?: return Res(false, "محتاج رقم أو اسم حد أتصل بيه")
         val (num, resolved) = found
-        if (!resolved) {
-            if (num.any { it.isLetter() }) {
-                need(ctx, Manifest.permission.READ_CONTACTS)?.let { return it }
-                return Res(false, "مش لاقي «$num» في جهات الاتصال")
-            }
+        if (!resolved && num.any { it.isLetter() }) {
+            need(ctx, Manifest.permission.READ_CONTACTS)?.let { return it }
+            return Res(false, "مش لاقي «$num» في جهات الاتصال")
         }
         need(ctx, Manifest.permission.CALL_PHONE)?.let { return it }
-        val i = Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(num)}"))
-        val ok = open(ctx, i)
-        return if (ok) Res(true, "بتصل بـ$num")
-        else Res(false, "مقدرتش أفتح المكالمة على $num")
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val before = runCatching { am?.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+        if (!open(ctx, Intent(Intent.ACTION_CALL, Uri.parse("tel:${Uri.encode(num)}")))) {
+            return Res(false, "مقدرتش أفتح المكالمة على $num")
+        }
+        // بنستنى نشوف المكالمة بدأت فعلًا
+        var started = false
+        for (i in 0 until 5) {
+            Thread.sleep(500)
+            val mode = runCatching { am?.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+            if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION) {
+                started = true
+                break
+            }
+        }
+        TomaLog.line("NEXTV", "call", "num=$num | before=$before | started=$started")
+        return if (started) Res(true, "المكالمة بـ$num بدأت")
+        else Res(false, "طلبت مكالمة $num بس مش شايف إنها بدأت — بص على شاشة المكالمات")
     }
 
     @Suppress("DEPRECATION")
@@ -222,17 +389,50 @@ object DirectActions {
             return Res(false, "مش لاقي «$num» في جهات الاتصال")
         }
         need(ctx, Manifest.permission.SEND_SMS)?.let { return it }
-        return runCatching {
-            val sms = if (android.os.Build.VERSION.SDK_INT >= 31)
-                ctx.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+
+        val latch = CountDownLatch(1)
+        val code = AtomicInteger(-99)
+        val action = "com.tamer.toma.SMS_SENT"
+        val recv = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                code.set(resultCode)
+                latch.countDown()
+            }
+        }
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(recv, IntentFilter(action), Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                ctx.registerReceiver(recv, IntentFilter(action))
+            }
+            true
+        }.getOrDefault(false)
+
+        val outcome = runCatching {
+            val sms = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java)
+            else SmsManager.getDefault()
+            val pi = android.app.PendingIntent.getBroadcast(
+                ctx, 9001, Intent(action).setPackage(ctx.packageName),
+                android.app.PendingIntent.FLAG_IMMUTABLE
+            )
             val parts = sms.divideMessage(text)
             if (parts.size > 1) sms.sendMultipartTextMessage(num, null, parts, null, null)
-            else sms.sendTextMessage(num, null, text, null, null)
-            Res(true, "بعته رسالة لـ$num")
+            else sms.sendTextMessage(num, null, text, pi, null)
+            true
         }.getOrElse {
             TomaLog.line("DIRECT", "sms-failed", "${it.message ?: it.javaClass.simpleName}")
-            Res(false, "المكالمة للرسائل رفضت الإرسال: ${(it.message ?: "").take(60)}")
+            false
         }
+        if (!outcome) {
+            if (registered) runCatching { ctx.unregisterReceiver(recv) }
+            return Res(false, "تطبيق الرسائل رفض الإرسال لـ$num")
+        }
+        val got = runCatching { latch.await(8, TimeUnit.SECONDS) }.getOrDefault(false)
+        if (registered) runCatching { ctx.unregisterReceiver(recv) }
+        val sent = got && code.get() == android.app.Activity.RESULT_OK
+        TomaLog.line("NEXTV", "sms", "num=$num | got=$got | code=${code.get()} | sent=$sent")
+        return if (sent) Res(true, "الرسالة اتبعتت لـ$num والجهاز أكّد الإرسال")
+        else Res(false, "الرسالة ما اتبعتتش لـ$num — الجهاز مردّش بتأكيد الإرسال")
     }
 
     // ---------- الرابط والميديا ----------
@@ -241,8 +441,19 @@ object DirectActions {
         var url = p.url.ifBlank { p.text }.trim()
         if (url.isEmpty()) return Res(false, "محتاج الرابط")
         if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
-        val ok = open(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        return if (ok) Res(true, "فتحت $url") else Res(false, "مفيش تطبيق يفتح الرابط ده")
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val handler = runCatching { ctx.packageManager.resolveActivity(intent, 0) }.getOrNull()
+        if (handler == null) return Res(false, "مفيش تطبيق على الجهاز يفتح الرابط ده")
+        val before = foregroundPkg()
+        if (!open(ctx, intent)) return Res(false, "مقدرتش أفتح الرابط")
+        Thread.sleep(1200)
+        val after = foregroundPkg()
+        TomaLog.line("NEXTV", "url", "url=$url | before=$before | after=$after")
+        return when {
+            after.isNotEmpty() && after != before -> Res(true, "فتحت الرابط في ${after.substringAfterLast('.')}")
+            before.isEmpty() && after.isEmpty() -> Res(true, "فتحت الرابط — مقدرتش أتأكد من الشاشة (خدمة الوصول مقفولة)")
+            else -> Res(false, "طلبت فتح الرابط بس الشاشة ما اتغيرتش")
+        }
     }
 
     private fun media(ctx: Context, p: Planner.Plan): Res {
@@ -253,19 +464,23 @@ object DirectActions {
             what.contains("pause") || what.contains("stop") || what.contains("وقف") || what.contains("إيقاف") -> KeyEvent.KEYCODE_MEDIA_PAUSE
             else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         }
-        return runCatching {
-            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
-            val name = when (code) {
-                KeyEvent.KEYCODE_MEDIA_NEXT -> "اللي بعده"
-                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "اللي قبله"
-                KeyEvent.KEYCODE_MEDIA_PAUSE -> "وقفت"
-                else -> "شغّلت/وقفت"
-            }
-            Res(true, name)
-        }.getOrElse {
-            Res(false, "مقدرتش أوصّل للميديا: ${(it.message ?: "").take(60)}")
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val wasPlaying = runCatching { am?.isMusicActive }.getOrDefault(false)
+        val sent = runCatching {
+            am?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            am?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+            true
+        }.getOrDefault(false)
+        if (!sent) return Res(false, "مقدرتش أوصّل للميديا")
+        Thread.sleep(900)
+        val nowPlaying = runCatching { am?.isMusicActive }.getOrDefault(false)
+        TomaLog.line("NEXTV", "media", "code=$code | before=$wasPlaying | after=$nowPlaying")
+        return when {
+            code == KeyEvent.KEYCODE_MEDIA_NEXT || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS ->
+                Res(true, if (code == KeyEvent.KEYCODE_MEDIA_NEXT) "بعتّ اللي بعده" else "بعتّ اللي قبله")
+            nowPlaying != wasPlaying ->
+                Res(true, if (nowPlaying) "شغّلت الصوت" else "وقفت الصوت")
+            else -> Res(false, "بعتت الأمر للميديا بس الصوت ما اتغيرش — مفيش حاجة شغالة غالبًا")
         }
     }
 
@@ -287,29 +502,36 @@ object DirectActions {
     private fun wifi(ctx: Context, p: Planner.Plan): Res {
         val wantOn = !(p.text.contains("قفل") || p.text.contains("off") || p.text.contains("اقفل"))
         val wm = ctx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val before = runCatching { wm?.isWifiEnabled }.getOrNull() == true
+        if (before == wantOn) return Res(true, if (wantOn) "الواي فاي مفتوح أصلًا" else "الواي فاي مقفول أصلًا")
         val done = runCatching { wm?.setWifiEnabled(wantOn) }.getOrNull() == true
-        if (done) return Res(true, if (wantOn) "فتحت الواي فاي" else "قفلت الواي فاي")
-        // أندرويد 10+ مش بيسمح لتطبيق عادي يفتح الواي فاي لوحده — بنفتح اللوحة بدل ما نكدب
+        if (done) {
+            Thread.sleep(1200)
+            val after = runCatching { wm?.isWifiEnabled }.getOrNull() == true
+            TomaLog.line("NEXTV", "wifi", "want=$wantOn | after=$after")
+            if (after == wantOn) return Res(true, if (wantOn) "فتحت الواي فاي" else "قفلت الواي فاي")
+        }
         val ok = open(ctx, Intent(Settings.Panel.ACTION_WIFI))
-        return if (ok) Res(true, "أندرويد مش بيسمحلي أفتح الواي فاي لوحدي — فتحت لك لوحة الواي فاي")
+        TomaLog.line("NEXTV", "wifi", "want=$wantOn | setEnabled=false | panel=$ok")
+        return if (ok) Res(false, "أندرويد مش بيسمحلي أفتح الواي فاي لوحدي — فتحت لك لوحة الواي فاي، دوس عليها")
         else Res(false, "مقدرتش أفتح الواي فاي ولا لوحته")
     }
 
     private fun bluetooth(ctx: Context): Res {
         val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
             ?: return Res(false, "الجهاز مافيهوش بلوتوث")
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            need(ctx, Manifest.permission.BLUETOOTH_CONNECT)?.let { return it }
-        }
+        if (Build.VERSION.SDK_INT >= 31) need(ctx, Manifest.permission.BLUETOOTH_CONNECT)?.let { return it }
         val on = runCatching { adapter.isEnabled }.getOrDefault(false)
         if (on) {
             val off = runCatching { adapter.disable() }.getOrDefault(false)
-            return if (off) Res(true, "قفلت البلوتوث")
-            else Res(false, "أندرويد مش بيسمحلي أقفل البلوتوث من هنا — افتحه من الإعدادات")
+            Thread.sleep(800)
+            val after = runCatching { adapter.isEnabled }.getOrDefault(true)
+            TomaLog.line("NEXTV", "bluetooth", "disable=$off | after=$after")
+            return if (!after) Res(true, "قفلت البلوتوث") else Res(false, "أندرويد رفض يقفل البلوتوث — اقفله من الإعدادات")
         }
-        val i = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
-        val ok = open(ctx, i)
-        return if (ok) Res(true, "طلبت من أندرويد يفتح البلوتوث — وافق") else Res(false, "مقدرتش أطلب تشغيل البلوتوث")
+        val ok = open(ctx, Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        return if (ok) Res(true, "طلبت من أندرويد يفتح البلوتوث — وافق على الطلب اللي ظهر")
+        else Res(false, "مقدرتش أطلب تشغيل البلوتوث")
     }
 
     private fun brightness(ctx: Context, p: Planner.Plan): Res {
@@ -329,12 +551,15 @@ object DirectActions {
             else -> 60
         }
         val value = (pct * 255 / 100).coerceIn(1, 255)
-        return runCatching {
+        val wrote = runCatching {
             Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value)
-            Res(true, "خليت السطوع $pct%")
-        }.getOrElse {
-            Res(false, "مقدرتش أعدّل السطوع: ${(it.message ?: "").take(60)}")
-        }
+        }.getOrDefault(false)
+        val after = runCatching {
+            Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+        }.getOrDefault(-1)
+        TomaLog.line("NEXTV", "brightness", "wrote=$wrote | want=$value | after=$after")
+        return if (after == value) Res(true, "خليت السطوع $pct% — والجهاز أكّده")
+        else Res(false, "حاولت أعدّل السطوع لـ$pct% بس القيمة اللي في الجهاز $after")
     }
 
     private fun torch(ctx: Context, p: Planner.Plan): Res {
@@ -348,9 +573,28 @@ object DirectActions {
                 p.text.contains("فتح") || p.text.contains("شغل") || p.text.contains("on") -> true
                 else -> !torchOn
             }
+            val seen = AtomicBoolean(false)
+            val latch = CountDownLatch(1)
+            val cb = object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == id) {
+                        seen.set(enabled)
+                        latch.countDown()
+                    }
+                }
+            }
+            cm.registerTorchCallback(cb, null)
             cm.setTorchMode(id, want)
-            torchOn = want
-            Res(true, if (want) "فتحت الكشاف" else "قفلت الكشاف")
+            val got = latch.await(2, TimeUnit.SECONDS)
+            runCatching { cm.unregisterTorchCallback(cb) }
+            val actual = got && seen.get() == want
+            TomaLog.line("NEXTV", "torch", "want=$want | got=$got | seen=${seen.get()} | actual=$actual")
+            if (actual) {
+                torchOn = want
+                Res(true, if (want) "فتحت الكشاف — والجهاز أكّده" else "قفلت الكشاف — والجهاز أكّده")
+            } else {
+                Res(false, "الكشاف مش راضي يتغير — يمكن الكاميرا مشغولة في تطبيق تاني")
+            }
         }.getOrElse {
             Res(false, "الكشاف مش راضي: ${(it.message ?: it.javaClass.simpleName).take(60)}")
         }
@@ -364,7 +608,8 @@ object DirectActions {
         need(ctx, Manifest.permission.POST_NOTIFICATIONS)?.let { return it }
         val title = p.title.ifBlank { "تومة" }
         val text = p.text.ifBlank { p.say }.ifBlank { "إشعار من تومة" }
-        return runCatching {
+        val id = ((System.currentTimeMillis() / 1000) % 100000).toInt()
+        val posted = runCatching {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (nm.getNotificationChannel(CHANNEL) == null) {
                 nm.createNotificationChannel(
@@ -378,10 +623,14 @@ object DirectActions {
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
                 .build()
-            nm.notify((System.currentTimeMillis() % 100000).toInt(), n)
-            Res(true, "حطيت الإشعار: $title")
-        }.getOrElse {
-            Res(false, "مقدرتش أحط الإشعار: ${(it.message ?: "").take(60)}")
-        }
+            nm.notify(id, n)
+            val live = runCatching {
+                nm.activeNotifications.any { it.id == id }
+            }.getOrDefault(false)
+            TomaLog.line("NEXTV", "notify", "id=$id | active=$live")
+            live
+        }.getOrDefault(false)
+        return if (posted) Res(true, "حطيت الإشعار: $title — ولقيته في الإشعارات")
+        else Res(false, "حاولت أحط الإشعار بس مش لاقيه في الإشعارات — يمكن الإشعارات مقفولة للتطبيق")
     }
 }
