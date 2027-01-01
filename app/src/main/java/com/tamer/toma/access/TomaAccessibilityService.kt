@@ -168,8 +168,9 @@ class TomaAccessibilityService : AccessibilityService() {
     /** زرار الإرسال/البحث في الكيبورد. بيرجّع false لو مفيش خانة بتقبله. */
     fun imeEnter(): Boolean {
         val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        val imeAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
         val onFocused = runCatching {
-            focused?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+            focused?.performAction(imeAction) ?: false
         }.getOrDefault(false)
         if (onFocused) {
             TomaLog.line("TYPE", "ime-enter", "focused=true")
@@ -178,7 +179,7 @@ class TomaAccessibilityService : AccessibilityService() {
         val root = runCatching { rootInActiveWindow }.getOrNull()
         val node = root?.let { findImeNode(it, 0) }
         val ok = runCatching {
-            node?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+            node?.performAction(imeAction) ?: false
         }.getOrDefault(false)
         TomaLog.line("TYPE", "ime-enter", "focused=false | tree=$ok")
         return ok
@@ -186,7 +187,8 @@ class TomaAccessibilityService : AccessibilityService() {
 
     private fun findImeNode(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
         if (depth > 30) return null
-        val supports = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_IME_ENTER }
+        val imeId = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+        val supports = node.actionList.any { it.id == imeId }
         if (supports) return node
         for (i in 0 until node.childCount) {
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
