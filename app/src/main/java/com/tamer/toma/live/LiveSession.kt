@@ -77,6 +77,8 @@ object LiveSession {
     @Volatile private var playBytes = 0L
     @Volatile private var frames = 0L
     @Volatile private var firstChunkLogged = false
+    private var micBad = 0
+    private var micBadLoggedAt = 0L
 
     fun isActive(): Boolean = active.get()
 
@@ -178,6 +180,10 @@ object LiveSession {
         }
         mic = rec
         runCatching { rec.startRecording() }
+        TomaLog.line(
+            "LIVE", "mic-start",
+            "state=${runCatching { rec.recordingState }.getOrDefault(-1)} | buf=${(minBuf * 2).coerceAtLeast(4096)}"
+        )
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
             while (isActive && active.get()) {
@@ -187,6 +193,29 @@ object LiveSession {
                     continue
                 }
                 val n = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
+                if (n <= 0) {
+                    micBad += 1
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - micBadLoggedAt > 1000) {
+                        micBadLoggedAt = now
+                        TomaLog.line(
+                            "LIVE", "mic-read",
+                            "n=$n | bad=$micBad | state=${runCatching { rec.recordingState }.getOrDefault(-1)} | " +
+                                "fgs=${com.tamer.toma.voice.TomaVoiceService.isRunning()}"
+                        )
+                    }
+                    if (micBad > 20) {
+                        TomaLog.line("LIVE", "mic-reopen", "قراءات فاشلة كتير — بعيد فتح المايك")
+                        micBad = 0
+                        runCatching { rec.stop() }
+                        runCatching { rec.release() }
+                        mic = null
+                        startMic(ctx)
+                        return@launch
+                    }
+                    delay(50)
+                    continue
+                }
                 if (n > 0) {
                     micChunks += 1
                     micBytes += n.toLong()

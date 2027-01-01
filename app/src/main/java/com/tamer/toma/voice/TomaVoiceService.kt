@@ -18,6 +18,9 @@ import com.tamer.toma.data.TomaLog
 class TomaVoiceService : Service() {
 
     companion object {
+        @Volatile private var running = false
+        fun isRunning(): Boolean = running
+
         private const val CHANNEL = "toma_voice"
         private const val ID = 4201
 
@@ -40,6 +43,7 @@ class TomaVoiceService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        running = true
         runCatching {
             val nm = getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL) == null) {
@@ -64,6 +68,7 @@ class TomaVoiceService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         // الخدمة اتقفلت من النظام → نقفل الحلقة معاها بدل ما تفضل معلقة
         if (VoiceLoop.isActive()) VoiceLoop.stop("الخدمة اتقفلت")

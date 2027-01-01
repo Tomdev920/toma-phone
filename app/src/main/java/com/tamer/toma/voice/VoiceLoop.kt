@@ -37,6 +37,8 @@ object VoiceLoop {
         if (active) return
         // وضع Live لو مفعّل؛ لو فشل بنكمّل بالوضع الحالي زي ما هو
         if (Prefs.live(app)) {
+            // من غير الخدمة الأمامية أندرويد بيمنع المايك في الخلفية و read بيرجع صفر
+            TomaVoiceService.start(app)
             val err = com.tamer.toma.live.LiveSession.start(app)
             if (err == null) {
                 active = true
