@@ -480,7 +480,7 @@ object LiveSession {
         TomaLog.line(
             "LIVE", "mic-start",
             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
-                "aec=$aecOn | ns=$nsOn | gain=x${fmtGain()}"
+                "aec=off | ns=off | gain=x${fmtGain()}"
         )
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
