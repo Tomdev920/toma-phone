@@ -12,9 +12,11 @@ android {
     applicationId = "com.tamer.toma"
     minSdk = 30
     targetSdk = 36
-    versionCode = 8
-    versionName = "0.8.0"
+    versionCode = 9
+    versionName = "0.9.0"
     resourceConfigurations += listOf("ar", "en")
+    // أندرويد فقط: arm64 + armv7. مفيش x86 عشان حجم الـAPK.
+    ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
   }
 
   signingConfigs {
@@ -63,5 +65,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.okhttp)
+  // OCR على الجهاز: PaddleOCR PP-OCRv5 (det + عربي) على ONNX Runtime
+  implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
   debugImplementation(libs.androidx.compose.ui.tooling.preview)
 }

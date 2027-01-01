@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.tamer.toma.data.Prefs
+import com.tamer.toma.data.TomaLog
 
 /**
  * الخدمة اللي بتشوف الشاشة وتلمس بدال المستخدم.
@@ -45,6 +46,42 @@ class TomaAccessibilityService : AccessibilityService() {
         BubbleController.hide(this)
         instance = null
         super.onDestroy()
+    }
+
+    /** عناصر آخر قراءة (accessibility + OCR). الأرقام اللي الموديل بيشوفها بتشاور على القايمة دي. */
+    fun setElements(list: List<UiElement>) {
+        lastElements = list
+    }
+
+    /** سكرين شوت من الـAccessibility API (أندرويد 11+). بيستنى النتيجة بحد أقصى 1.5 ثانية. */
+    fun takeScreenBitmap(): android.graphics.Bitmap? {
+        if (android.os.Build.VERSION.SDK_INT < 30) return null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out: android.graphics.Bitmap? = null
+        runCatching {
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        runCatching {
+                            val hb = result.hardwareBuffer
+                            out = android.graphics.Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
+                                ?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                            hb.close()
+                        }
+                        latch.countDown()
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        TomaLog.line("OCR", "screenshot-fail", "code=$errorCode")
+                        latch.countDown()
+                    }
+                }
+            )
+        }.onFailure { TomaLog.line("OCR", "screenshot-error", it.message ?: "") }
+        latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return out
     }
 
     /** باكدج الشاشة اللي قدامنا دلوقتي — للّوج. */

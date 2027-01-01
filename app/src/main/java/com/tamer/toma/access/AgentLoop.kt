@@ -16,6 +16,8 @@ object AgentLoop {
     data class Result(val ok: Boolean, val say: String, val steps: Int)
 
     private const val MAX_STEPS = 5
+    /** لو شجرة الـaccessibility فيها أقل من كده عناصر مفيدة، بنشغّل OCR. */
+    private const val OCR_TRIGGER_MIN = 12
     private const val SETTLE_MS = 400L
 
     /**
@@ -53,8 +55,25 @@ object AgentLoop {
         // القايمة بتتبعت في أول خطوة بس، أو لما الموديل يطلبها. بعد كده وزنها مش نافع.
         var appsMode = "first"
         for (step in 1..MAX_STEPS) {
-            val elements = svc.dumpScreen()
-            TomaLog.line("SCREEN", "dump", "step=$step | elements=${elements.size} | pkg=${svc.currentPackage()}")
+            var elements = svc.dumpScreen()
+            val richEnough = elements.count { it.text.length > 1 || it.desc.length > 1 } >= OCR_TRIGGER_MIN
+            TomaLog.line(
+                "SCREEN", "dump",
+                "step=$step | a11y=${elements.size} | pkg=${svc.currentPackage()} | ocr=${!richEnough}"
+            )
+            if (!richEnough) {
+                // الشجرة فقيرة (يوتيوب مثلاً): بنضيف اللي OCR شافه بنفس الأرقام
+                val ocrElements = ScreenOcr.capture(svc)
+                if (ocrElements.isNotEmpty()) {
+                    val merged = ArrayList<UiElement>(elements.size + ocrElements.size)
+                    merged.addAll(elements)
+                    ocrElements.forEachIndexed { i, e ->
+                        merged.add(e.copy(index = elements.size + i))
+                    }
+                    elements = merged
+                }
+            }
+            svc.setElements(elements)
             TomaLog.block("SCREEN", "elements", ScreenDump.render(elements), maxLines = 25)
             val appsText = when (appsMode) {
                 "full" -> AppIndex.renderFull(apps)
