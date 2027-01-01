@@ -85,7 +85,8 @@ object VoiceLoop {
                 TomaLog.line("LOOP", "silence", "streak=$silenceStreak | $why")
                 if (silenceStreak >= MAX_SILENCE) stop("سكت") else retry()
             },
-            onSpeechStart = { if (VoiceController.isSpeaking()) VoiceController.stopSpeaking() }
+            onSpeechStart = { if (VoiceController.isSpeaking()) VoiceController.stopSpeaking() },
+            onAmp = { VoiceRunner.setAmp(it) }
         )
     }
 

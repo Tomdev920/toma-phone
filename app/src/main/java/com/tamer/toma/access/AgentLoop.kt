@@ -116,6 +116,7 @@ object AgentLoop {
                 TomaLog.line("CMD", "cancelled", "الأمر اتلغى قبل ما نسأل الموديل — خطوة $step")
                 return@withContext Result(false, "اتلغى", step)
             }
+            com.tamer.toma.voice.VoiceRunner.setPhase("think")
             val planned = Planner.plan(
                 appCtx, request, appsText, screenText, history,
                 foreground = foreground,
@@ -152,6 +153,7 @@ object AgentLoop {
             val beforeSig = signature(s.currentPackage(), elements)
             var actionDesc = plan.action
             val actAt = System.currentTimeMillis()
+            com.tamer.toma.voice.VoiceRunner.setPhase("act")
             when (plan.action) {
                 "done" -> return@withContext Result(true, plan.say.ifBlank { "خلصت" }, step)
                 "fail" -> return@withContext Result(false, plan.say.ifBlank { "مش لاقي اللي إنت عايزه على الشاشة" }, step)

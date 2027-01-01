@@ -76,7 +76,8 @@ object VoiceController {
         onPartial: (String) -> Unit,
         onFinal: (String) -> Unit,
         onError: (String) -> Unit,
-        onSpeechStart: (() -> Unit)? = null
+        onSpeechStart: (() -> Unit)? = null,
+        onAmp: ((Float) -> Unit)? = null
     ) {
         val app = ctx.applicationContext
         ensureInit(app)
@@ -100,7 +101,9 @@ object VoiceController {
             override fun onBeginningOfSpeech() = safe("speech-start") {
                 onSpeechStart?.invoke()
             }
-            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onRmsChanged(rmsdB: Float) = safe("rms") {
+                onAmp?.invoke(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+            }
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
 

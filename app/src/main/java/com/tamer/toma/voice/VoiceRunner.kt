@@ -24,7 +24,11 @@ object VoiceRunner {
         val listening: Boolean = false,
         val busy: Boolean = false,
         val heard: String = "",
-        val lastSay: String = ""
+        val lastSay: String = "",
+        val phase: String = "idle",      // think | act
+        val amp: Float = 0f,             // مستوى الصوت من المايك 0..1
+        val lastOk: Boolean? = null,
+        val lastAt: Long = 0L
     )
 
     val state = mutableStateOf(State())
@@ -58,7 +62,9 @@ object VoiceRunner {
             onError = { why ->
                 state.value = state.value.copy(listening = false)
                 say(ctx, why)
-            }
+            },
+            onSpeechStart = null,
+            onAmp = { setAmp(it) }
         )
     }
 
@@ -74,6 +80,18 @@ object VoiceRunner {
         seq += 1
         state.value = state.value.copy(busy = false)
         TomaLog.line("CMD", "cancel", reason.take(60))
+    }
+
+    fun setPhase(p: String) {
+        state.value = state.value.copy(phase = p)
+    }
+
+    fun setAmp(a: Float) {
+        state.value = state.value.copy(amp = a.coerceIn(0f, 1f))
+    }
+
+    fun setResult(ok: Boolean) {
+        state.value = state.value.copy(lastOk = ok, lastAt = System.currentTimeMillis())
     }
 
     fun setListening(v: Boolean) {
@@ -105,6 +123,7 @@ object VoiceRunner {
                 return@launch
             }
             state.value = state.value.copy(busy = false, lastSay = res.say)
+            setResult(res.ok)
             CommandLog.add(ctx, text, res.say, res.ok)
             RecentCommands.add(ctx, text, res.say, res.ok)
             VoiceController.speak(res.say, onDone)

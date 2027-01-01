@@ -11,6 +11,16 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import com.tamer.toma.data.Prefs
 import com.tamer.toma.data.TomaLog
 import com.tamer.toma.voice.VoiceRunner
@@ -32,6 +42,28 @@ object BubbleController {
     private var wm: WindowManager? = null
     private val main = Handler(Looper.getMainLooper())
     private var ticker: Runnable? = null
+    private val bubbleState = mutableStateOf(BubbleState.IDLE)
+    private val ampState = mutableFloatStateOf(0f)
+    private val flippedState = mutableStateOf(false)
+    private var owner: OverlayOwner? = null
+
+    /** ComposeView جوه overlay محتاج LifecycleOwner وSavedStateRegistry بنفسه. */
+    private class OverlayOwner : LifecycleOwner, ViewModelStoreOwner {
+        private val registry = LifecycleRegistry(this)
+        private val store = ViewModelStore()
+
+        override val lifecycle: Lifecycle get() = registry
+        override val viewModelStore: ViewModelStore get() = store
+
+        fun start() {
+            registry.currentState = Lifecycle.State.RESUMED
+        }
+
+        fun destroy() {
+            runCatching { registry.currentState = Lifecycle.State.DESTROYED }
+            store.clear()
+        }
+    }
 
     fun show(service: TomaAccessibilityService) {
         // الـoverlay لازم يتضاف من الـmain thread بس
@@ -46,17 +78,20 @@ object BubbleController {
         val manager = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         wm = manager
         val dm = ctx.resources.displayMetrics
-        val size = (58 * dm.density).toInt()
+        val size = (84 * dm.density).toInt()
+        val sizeH = (64 * dm.density).toInt()
 
-        val bubble = TextView(ctx).apply {
-            text = "ت"
-            setTextColor(Color.WHITE)
-            textSize = 20f
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#E07A3F"))
-                setStroke((2 * dm.density).toInt(), Color.WHITE)
+        val own = OverlayOwner().also { it.start() }
+        owner = own
+        val bubble = ComposeView(ctx).apply {
+            setViewTreeLifecycleOwner(own)
+            setViewTreeViewModelStoreOwner(own)
+            setContent {
+                DropletBubble(
+                    state = bubbleState.value,
+                    voiceAmp = ampState.value,
+                    flipped = flippedState.value
+                )
             }
         }
 
@@ -64,7 +99,7 @@ object BubbleController {
         val savedY = Prefs.bubbleY(ctx)
         val lp = WindowManager.LayoutParams(
             size,
-            size,
+            sizeH,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -99,7 +134,7 @@ object BubbleController {
                     if (abs(dx) > 12 || abs(dy) > 12) moved = true
                     if (moved) {
                         lp.x = clampX(startX + dx, size, dm.widthPixels)
-                        lp.y = clampY(startY + dy, size, dm.heightPixels)
+                        lp.y = clampY(startY + dy, sizeH, dm.heightPixels)
                         runCatching { manager.updateViewLayout(bubble, lp) }
                     }
                     true
@@ -109,7 +144,7 @@ object BubbleController {
                         // لزق في أقرب جنب + حفظ المكان
                         val mid = dm.widthPixels / 2
                         lp.x = if (lp.x + size / 2 < mid) 8 else dm.widthPixels - size - 8
-                        lp.y = clampY(lp.y, size, dm.heightPixels)
+                        lp.y = clampY(lp.y, sizeH, dm.heightPixels)
                         runCatching { manager.updateViewLayout(bubble, lp) }
                         Prefs.setBubblePos(ctx, lp.x, lp.y)
                         TomaLog.line("BUBBLE", "moved", "x=${lp.x} | y=${lp.y}")
@@ -171,18 +206,24 @@ object BubbleController {
         stopTicker()
         val r = object : Runnable {
             override fun run() {
-                val b = view ?: return
+                if (view == null) return
                 val st = VoiceRunner.state.value
-                val (color, label) = when {
-                    st.listening -> "#C0392B" to "بسمع"
-                    st.busy -> "#8E5A2B" to "…"
-                    else -> "#E07A3F" to "ت"
+                val now = System.currentTimeMillis()
+                val dm = ctx.resources.displayMetrics
+                bubbleState.value = when {
+                    st.listening -> BubbleState.LISTENING
+                    com.tamer.toma.voice.VoiceController.isSpeaking() -> BubbleState.SPEAKING
+                    st.busy && st.phase == "think" -> BubbleState.THINKING
+                    st.busy -> BubbleState.EXECUTING
+                    st.lastOk == true && now - st.lastAt < 2500 -> BubbleState.DONE
+                    st.lastOk == false && now - st.lastAt < 4000 -> BubbleState.ERROR
+                    else -> BubbleState.IDLE
                 }
-                b.text = label
-                b.textSize = if (label == "بسمع") 12f else 20f
-                (b.background as? GradientDrawable)?.setColor(Color.parseColor(color))
+                ampState.value = if (st.listening) st.amp else 0f
+                val p = params
+                flippedState.value = p != null && p.x + p.width / 2 < dm.widthPixels / 2
                 updatePanel(ctx)
-                main.postDelayed(this, 400L)
+                main.postDelayed(this, 60L)
             }
         }
         ticker = r
@@ -265,6 +306,8 @@ object BubbleController {
         panel = null
         panelParams = null
         runCatching { manager.removeView(v) }
+        owner?.destroy()
+        owner = null
         view = null
         params = null
     }
