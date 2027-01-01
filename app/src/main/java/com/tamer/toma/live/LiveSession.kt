@@ -44,6 +44,7 @@ object LiveSession {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     private const val MIC_RATE = 16_000
     private const val OUT_RATE = 24_000
+    private const val FRAME_BYTES = 3200 // ~100ms @16k mono PCM16
     private const val IDLE_CLOSE_MS = 60_000L
     private const val MAX_SESSION_MS = 10 * 60_000L
 
@@ -55,6 +56,8 @@ object LiveSession {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var ws: WebSocket? = null
     private var mic: AudioRecord? = null
+    private var micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+    private var audioManager: android.media.AudioManager? = null
     private var out: AudioTrack? = null
     private var readerJob: Job? = null
     private var guardJob: Job? = null
@@ -106,6 +109,11 @@ object LiveSession {
         VoiceRunner.setPhase("think")
 
         TomaLog.line("LIVE", "url", WS_BASE)
+        runCatching {
+            audioManager = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            audioManager?.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+            TomaLog.line("LIVE", "audio-mode", "mode=${audioManager?.mode}")
+        }
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
         ws = http.newWebSocket(req, Listener(model))
         startMic(app)
@@ -131,6 +139,8 @@ object LiveSession {
         out = null
         runCatching { ws?.close(1000, reason.take(50)) }
         ws = null
+        runCatching { audioManager?.mode = android.media.AudioManager.MODE_NORMAL }
+        audioManager = null
         appCtx?.let { Prefs.setLive(it, false) }
         VoiceRunner.setListening(false)
         TomaLog.line(
@@ -166,11 +176,12 @@ object LiveSession {
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
+        val bufSize = minBuf.coerceAtLeast(FRAME_BYTES * 8)
         val rec = runCatching {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                micSource,
                 MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                (minBuf * 2).coerceAtLeast(4096)
+                bufSize
             )
         }.getOrNull()
         if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
@@ -182,7 +193,7 @@ object LiveSession {
         runCatching { rec.startRecording() }
         TomaLog.line(
             "LIVE", "mic-start",
-            "state=${runCatching { rec.recordingState }.getOrDefault(-1)} | buf=${(minBuf * 2).coerceAtLeast(4096)}"
+            "state=${runCatching { rec.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource"
         )
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
@@ -210,6 +221,10 @@ object LiveSession {
                         runCatching { rec.stop() }
                         runCatching { rec.release() }
                         mic = null
+                        micSource = if (micSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                            MediaRecorder.AudioSource.MIC
+                        else MediaRecorder.AudioSource.VOICE_RECOGNITION
+                        TomaLog.line("LIVE", "mic-switch", "source=$micSource")
                         startMic(ctx)
                         return@launch
                     }
