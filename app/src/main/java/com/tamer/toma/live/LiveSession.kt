@@ -46,7 +46,7 @@ object LiveSession {
     private const val MAX_SESSION_MS = 10 * 60_000L
 
     private val http = OkHttpClient.Builder()
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
@@ -65,6 +65,9 @@ object LiveSession {
     @Volatile private var firstAudioAt = 0L
     @Volatile private var firstActionAt = 0L
     @Volatile private var openAt = 0L
+    /** مش بنبعت صوت غير بعد setupComplete */
+    @Volatile private var ready = false
+    @Volatile private var firstFrameLogged = false
 
     fun isActive(): Boolean = active.get()
 
@@ -84,6 +87,8 @@ object LiveSession {
         firstAudioAt = 0L
         firstActionAt = 0L
         openAt = 0L
+        ready = false
+        firstFrameLogged = false
         Prefs.setLive(app, true)
         VoiceRunner.setListening(true)
         VoiceRunner.setPhase("think")
@@ -152,6 +157,11 @@ object LiveSession {
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
             while (isActive && active.get()) {
+                if (!ready) {
+                    // لسه مستنيين setupComplete — مش بنبعت حاجة قبلها
+                    delay(60)
+                    continue
+                }
                 val n = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
                 if (n > 0) {
                     val data = Base64.encodeToString(buf.copyOf(n), Base64.NO_WRAP)
@@ -309,7 +319,15 @@ object LiveSession {
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             LiveSession.lastActivity = SystemClock.elapsedRealtime()
+            if (!firstFrameLogged) {
+                firstFrameLogged = true
+                TomaLog.line("LIVE", "first-frame", text.take(320))
+            }
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return
+            if (o.has("setupComplete")) {
+                ready = true
+                TomaLog.line("LIVE", "setup-complete", "${SystemClock.elapsedRealtime() - LiveSession.openAt}ms من الفتح")
+            }
             // استئناف
             o.optJSONObject("sessionResumptionUpdate")?.let {
                 if (it.optBoolean("resumable", false)) {
@@ -368,7 +386,11 @@ object LiveSession {
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            TomaLog.line("LIVE", "fail", "${t.javaClass.simpleName}: ${t.message ?: ""} | http=${response?.code}")
+            TomaLog.line(
+                "LIVE", "fail",
+                "${t.javaClass.simpleName}: ${(t.message ?: "").take(120)} | http=${response?.code} | " +
+                    "url=$WS_BASE | model=models/${model}"
+            )
             val ctx = LiveSession.appCtx
             // استئناف لو عندنا مقبض، وإلا جلسة جديدة، وإلا رجوع للوضع الحالي
             if (LiveSession.resumeHandle.isNotEmpty()) {
@@ -384,6 +406,10 @@ object LiveSession {
                 VoiceRunner.sayNow(ctx ?: return, "الجلسة اتقطعت — رجعت للوضع العادي")
                 LiveSession.stop("قطع الاتصال")
             }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            TomaLog.line("LIVE", "closing", "$code | ${reason.take(120)}")
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
