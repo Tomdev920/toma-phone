@@ -465,7 +465,7 @@ object DirectActions {
             else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         }
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val wasPlaying = runCatching { am?.isMusicActive }.getOrDefault(false)
+        val wasPlaying = runCatching { am?.isMusicActive }.getOrNull() == true
         val sent = runCatching {
             am?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
             am?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
@@ -473,7 +473,7 @@ object DirectActions {
         }.getOrDefault(false)
         if (!sent) return Res(false, "مقدرتش أوصّل للميديا")
         Thread.sleep(900)
-        val nowPlaying = runCatching { am?.isMusicActive }.getOrDefault(false)
+        val nowPlaying = runCatching { am?.isMusicActive }.getOrNull() == true
         TomaLog.line("NEXTV", "media", "code=$code | before=$wasPlaying | after=$nowPlaying")
         return when {
             code == KeyEvent.KEYCODE_MEDIA_NEXT || code == KeyEvent.KEYCODE_MEDIA_PREVIOUS ->
