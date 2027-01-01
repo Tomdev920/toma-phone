@@ -51,6 +51,8 @@ object LiveSession {
     private const val BARGE_PEAK = 4000
     /** تحت الرقم ده الفريم سكوت مش كلام. */
     private const val ENERGY_FLOOR = 250
+    /** أقصى عمر للجلسة قبل تدوير هادي. */
+    private const val ROTATE_MS = 45_000L
     private const val IDLE_CLOSE_MS = 60_000L
     private const val MAX_SESSION_MS = 10 * 60_000L
 
@@ -112,6 +114,7 @@ object LiveSession {
     @Volatile private var armedUntil = 0L
     @Volatile private var energySeen = false
     @Volatile private var armedPeak = 0
+    @Volatile private var sessionOpenedAt = 0L
     @Volatile private var speechEndedAt = 0L
     @Volatile var useRealtimeConfig = true
     @Volatile private var switchedToMic = false
@@ -148,6 +151,8 @@ object LiveSession {
 
     fun isActive(): Boolean = active.get()
 
+    fun isReconnecting(): Boolean = reconnecting
+
     /** آخر مرة القمة كانت مسموعة — الفقاعة بتقول «مش سامعك» لو عدّى وقت. */
     @Volatile var lastAudibleAt = 0L
 
@@ -179,6 +184,7 @@ object LiveSession {
         gain = MIC_GAIN
         speaking = false
         playbackEndsAt = 0L
+        sessionOpenedAt = SystemClock.elapsedRealtime()
         micMuted = 0L
         gatedFrames = 0L
         gateLoggedAt = 0L
@@ -394,7 +400,10 @@ object LiveSession {
                     val t = SystemClock.elapsedRealtime()
                     if (t - micIdleLoggedAt > 5000) {
                         micIdleLoggedAt = t
-                        TomaLog.line("LIVE", "mic", "idle | no session")
+                        TomaLog.line(
+                            "AUDIO", "keep",
+                            "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | reconnecting=$reconnecting"
+                        )
                     }
                     delay(60)
                     continue
@@ -719,6 +728,7 @@ object LiveSession {
         playLoggedAt = 0L
         speaking = false
         playbackEndsAt = 0L
+        sessionOpenedAt = SystemClock.elapsedRealtime()
         micMuted = 0L
         gatedFrames = 0L
         gateLoggedAt = 0L
@@ -768,10 +778,11 @@ object LiveSession {
         reconnecting = true
         scope.launch {
             var attempt = 0
-            while (attempt < 3 && active.get()) {
+            while (attempt < 2 && active.get()) {
                 attempt += 1
                 val wait = minOf(15_000L, 1000L shl (attempt - 1))
                 TomaLog.line("LIVE", "reconnect", "attempt=$attempt | wait=${wait}ms | $reason")
+                com.tamer.toma.data.Recover.hit("reconnect", wait, attempt)
                 delay(wait)
                 val ctx = appCtx ?: break
                 val err = reopen(ctx)
@@ -779,10 +790,9 @@ object LiveSession {
                     val t0 = SystemClock.elapsedRealtime()
                     while (SystemClock.elapsedRealtime() - t0 < 8000 && active.get() && !ready) delay(100)
                     if (ready) {
-                        TomaLog.line(
-                            "LIVE", "reconnected",
-                            "attempts=$attempt | ${SystemClock.elapsedRealtime() - t0}ms"
-                        )
+                        val took = SystemClock.elapsedRealtime() - t0
+                        TomaLog.line("LIVE", "reconnected", "attempts=$attempt | ${took}ms")
+                        com.tamer.toma.data.Recover.hit("reconnected", took, attempt)
                         if (mic == null) startMic(ctx)
                         reconnecting = false
                         return@launch
@@ -794,10 +804,8 @@ object LiveSession {
             }
             reconnecting = false
             if (active.get()) {
-                TomaLog.line("LIVE", "reconnect-giveup", "3 محاولات فشلت")
-                appCtx?.let {
-                    com.tamer.toma.access.BubbleController.showNotice(it, "الاتصال وقع — رجعت للوضع العادي")
-                }
+                TomaLog.line("LIVE", "reconnect-giveup", "محاولتين فشلت")
+                com.tamer.toma.data.Recover.hit("giveup", 0L, attempt)
                 com.tamer.toma.voice.VoiceLoop.fallbackToNormal("الاتصال وقع")
             }
         }
@@ -899,6 +907,14 @@ object LiveSession {
             while (isActive && active.get()) {
                 delay(5_000)
                 val now = SystemClock.elapsedRealtime()
+                // تدوير استباقي: الجلسات اللي شفناها بتعيش ٧–٥٦ ثانية قبل ما تقع،
+                // فبنبدّلها إحنا في هدوء بدل ما نستنى تايم أوت ٣٢ ثانية
+                if (ready && !reconnecting && now - sessionOpenedAt > ROTATE_MS) {
+                    TomaLog.line("LIVE", "rotate", "عمر الجلسة ${(now - sessionOpenedAt) / 1000}s — ببدّل")
+                    com.tamer.toma.data.Recover.hit("rotate", now - sessionOpenedAt, 0)
+                    reconnectNow("تدوير")
+                    continue
+                }
                 if (now - lastActivity > IDLE_CLOSE_MS) {
                     TomaLog.line("LIVE", "guard", "سكوت ${IDLE_CLOSE_MS / 1000}s — بقفل")
                     stop("سكوت")

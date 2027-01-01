@@ -18,6 +18,7 @@ class TomaApp : Application() {
         super.onCreate()
         // أول حاجة خالص: اللوج على القرص، وبعده معالج الكراش
         TomaLog.init(this)
+        com.tamer.toma.data.Recover.attach(this)
         installCrashHandler()
         // الفهرس من القرص فورًا، والتحديث في الخلفية
         com.tamer.toma.data.AppIndex.cached(this)

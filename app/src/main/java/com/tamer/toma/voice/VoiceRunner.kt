@@ -157,10 +157,15 @@ object VoiceRunner {
         TomaLog.line("QUICK", "miss", text.take(80))
         TomaLog.line("CMD", "start", "#$mySeq | ${text.take(60)}")
         runJob = scope.launch {
-            val res = AgentLoop.run(ctx, text)
+            var res = AgentLoop.run(ctx, text)
             if (mySeq != seq) {
                 TomaLog.line("CMD", "stale", "#$mySeq اتجاهل — فيه أمر أحدث (#$seq) | ${res.say.take(50)}")
                 return@launch
+            }
+            val busyServer = res.say.contains("503") || res.say.contains("UNAVAILABLE", true)
+            if (busyServer) {
+                com.tamer.toma.data.Recover.hit("server-busy", 0L, 1)
+                res = res.copy(say = "السيرفر مشغول، جرب تاني")
             }
             state.value = state.value.copy(busy = false, lastSay = res.say)
             setResult(res.ok)

@@ -421,6 +421,7 @@ object BubbleController {
         val silentMs = if (live && com.tamer.toma.live.LiveSession.lastAudibleAt > 0L)
             System.currentTimeMillis() - com.tamer.toma.live.LiveSession.lastAudibleAt else 0L
         val label = when {
+            com.tamer.toma.live.LiveSession.isReconnecting() -> "مستني النت"
             live && com.tamer.toma.live.LiveSession.lastAudibleAt > 0L && silentMs > 5000L -> "مش سامعك"
             st.busy && st.phase == "act" && st.step.isNotBlank() -> "بنفذ: " + stepAr(st.step)
             st.busy && st.phase == "act" -> "بنفذ"
