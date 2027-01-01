@@ -1,6 +1,7 @@
 package com.tamer.toma.access
 
 import android.content.Context
+import com.tamer.toma.data.AppIndex
 import com.tamer.toma.data.Planner
 import com.tamer.toma.data.TomaLog
 import kotlinx.coroutines.Dispatchers
@@ -22,36 +23,44 @@ object AgentLoop {
             ?: return@withContext Result(false, "خدمة الوصول مش شغالة — فعّلها من إعدادات أندرويد الأول", 0)
         val history = ArrayList<String>()
         var lastSay = ""
+        val apps = AppIndex.all(ctx.packageManager)
+        var wantFullList = false
         for (step in 1..MAX_STEPS) {
             val elements = svc.dumpScreen()
             TomaLog.line("SCREEN", "dump", "elements=${elements.size} | step=$step")
-            val planned = Planner.plan(ctx, request, ScreenDump.render(elements), history)
+            val appsText = if (wantFullList) AppIndex.renderFull(apps) else AppIndex.renderCompact(apps)
+            val planned = Planner.plan(ctx, request, appsText, ScreenDump.render(elements), history)
             val plan = when (planned) {
                 is Planner.PlanResult.Err -> return@withContext Result(false, planned.message, step)
                 is Planner.PlanResult.Ok -> planned.plan
             }
             lastSay = plan.say
-            TomaLog.line("PLAN", plan.action, "index=${plan.index} | app=${plan.app} | ${plan.say.take(60)}")
+            TomaLog.line("PLAN", plan.action, "index=${plan.index} | pkg=${plan.pkg} | ${plan.say.take(60)}")
             when (plan.action) {
                 "done" -> return@withContext Result(true, plan.say.ifBlank { "خلصت" }, step)
                 "fail" -> return@withContext Result(false, plan.say.ifBlank { "مش لاقي اللي إنت عايزه على الشاشة" }, step)
+                "list_apps" -> {
+                    wantFullList = true
+                    history.add("طلبت قايمة التطبيقات كاملة")
+                }
                 "open_app" -> {
-                    val opened = svc.openAppDetailed(plan.app)
-                    if (opened.app != null) {
-                        history.add("فتحت «${opened.app.label}» (${opened.app.pkg}) → ${if (opened.launched) "اتفتح" else "مقدرتش أفتحه"}")
-                        if (!opened.launched) {
-                            return@withContext Result(false, "لاقيت «${opened.app.label}» بس مقدرتش أفتحه", step)
-                        }
-                    } else {
-                        val near = opened.candidates.joinToString("، ")
-                        history.add("فتح «${plan.app}» → مش موجود")
+                    val pkg = plan.pkg.trim()
+                    if (pkg.isEmpty()) {
+                        history.add("فتح تطبيق → من غير باكدج")
+                        return@withContext Result(false, "الموديل ماختارش تطبيق", step)
+                    }
+                    val known = apps.firstOrNull { it.pkg == pkg }
+                    if (known == null) {
+                        history.add("فتح «$pkg» → مش في القايمة")
                         return@withContext Result(
                             false,
-                            "مش لاقي تطبيق اسمه «${plan.app}»." +
-                                if (near.isNotBlank()) " أقرب اللي شايفه: $near" else " ومفيش تطبيقات قريبة من الاسم ده.",
+                            "الموديل اختار «$pkg» وده مش من التطبيقات اللي على الجهاز",
                             step
                         )
                     }
+                    val ok = svc.launchPackage(pkg)
+                    history.add("فتحت «${known.label}» ($pkg) → ${if (ok) "اتفتح" else "مقدرتش"}")
+                    if (!ok) return@withContext Result(false, "لاقيت «${known.label}» بس مقدرتش أفتحه", step)
                 }
                 "tap" -> {
                     val el = elements.getOrNull(plan.index)

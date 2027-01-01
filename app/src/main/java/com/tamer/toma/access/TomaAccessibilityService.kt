@@ -6,7 +6,6 @@ import android.content.Intent
 import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import com.tamer.toma.data.AppIndex
 import com.tamer.toma.data.Prefs
 
 /**
@@ -99,35 +98,20 @@ class TomaAccessibilityService : AccessibilityService() {
     fun goHome(): Boolean =
         runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }.getOrDefault(false)
 
-    data class OpenResult(val launched: Boolean, val app: AppIndex.App?, val candidates: List<String>)
-
-    /** فتح تطبيق بالاسم: بيدوّر في التطبيقات المتركّبة فعلاً على الجهاز، مش قايمة متحفرة. */
-    fun openAppDetailed(name: String): OpenResult {
-        val wanted = name.trim()
-        if (wanted.isEmpty()) return OpenResult(false, null, emptyList())
-        val match = AppIndex.find(packageManager, wanted)
-        val app = match.app ?: return OpenResult(false, null, match.candidates)
-        val launch = Intent(Intent.ACTION_MAIN).apply {
+    /** فتح باكدج اختاره الموديل. مفيش مطابقة أسماء هنا — الباكدج هو اللي بيوصل. */
+    fun launchPackage(pkg: String): Boolean {
+        val clean = pkg.trim()
+        if (clean.isEmpty()) return false
+        val li = runCatching { packageManager.getLaunchIntentForPackage(clean) }.getOrNull()
+        if (li != null) {
+            li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            return runCatching { startActivity(li); true }.getOrDefault(false)
+        }
+        val main = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
-            setPackage(app.pkg)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            setPackage(clean)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val ok = runCatching {
-            startActivity(launch)
-            true
-        }.getOrElse {
-            // لو الـpackage مش كفاية، نجرّب النشاط الرئيسي بالظبط
-            runCatching {
-                val li = packageManager.getLaunchIntentForPackage(app.pkg)
-                if (li == null) false else {
-                    li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(li)
-                    true
-                }
-            }.getOrDefault(false)
-        }
-        return OpenResult(ok, app, match.candidates)
+        return runCatching { startActivity(main); true }.getOrDefault(false)
     }
-
-    fun openApp(name: String): Boolean = openAppDetailed(name).launched
 }

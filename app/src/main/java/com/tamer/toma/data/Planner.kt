@@ -17,7 +17,7 @@ object Planner {
     data class Plan(
         val action: String,
         val index: Int,
-        val app: String,
+        val pkg: String,
         val direction: String,
         val say: String
     )
@@ -40,7 +40,8 @@ object Planner {
         (رقم | النص | نوع العنصر | الحدود | الأعلام) وبتختار أكشن واحد ينفّذ طلبه.
 
         الأكشنات المسموحة:
-        - open_app: تفتح تطبيق. حط اسم التطبيق في app.
+        - open_app: تفتح تطبيق. اختار الباكدج من قايمة التطبيقات اللي تحت وحطه في package.
+        - list_apps: لو محتاج قايمة التطبيقات كاملة (بتتبعتلك في الرد اللي بعده).
         - tap: تدوس على عنصر موجود في القايمة. حط رقمه في index.
         - scroll: تعمل سكرول. direction = "down" أو "up".
         - back: ترجع لورا.
@@ -48,7 +49,8 @@ object Planner {
         - fail: مش لاقي اللي هو عايزه.
 
         قواعد:
-        - اختار رقم من القايمة بس. ممنوع تخترع رقم مش موجود.
+        - اختار رقم عنصر من قايمة الشاشة بس، وباكدج من قايمة التطبيقات بس.
+        - ممنوع تخترع رقم أو باكدج مش موجود في القوايم.
         - لو مفيش عنصر بيطابق الطلب، ارجّع fail وقول السبب في say.
         - متختارش عنصر مالوش علاقة. متدوسش على "إعلان" أو "إغلاق" من نفسك.
         - say: جملة قصيرة بالمصري بتقول اللي هتعمله أو اللي حصل.
@@ -58,6 +60,7 @@ object Planner {
     fun plan(
         ctx: Context,
         request: String,
+        apps: String,
         screen: String,
         history: List<String>
     ): PlanResult {
@@ -70,7 +73,10 @@ object Planner {
             اللي عملته لحد دلوقتي:
             $historyText
 
-            العناصر اللي على الشاشة دلوقتي:
+            التطبيقات المتركّبة على الجهاز (اسم — باكدج):
+            $apps
+
+            العناصر اللي على الشاشة دلوقتي (رقم | نص | نوع | حدود | أعلام):
             $screen
         """.trimIndent()
 
@@ -80,9 +86,9 @@ object Planner {
                 "properties",
                 JSONObject()
                     .put("action", JSONObject().put("type", "STRING")
-                        .put("enum", JSONArray(listOf("open_app", "tap", "scroll", "back", "done", "fail"))))
+                        .put("enum", JSONArray(listOf("open_app", "tap", "scroll", "back", "list_apps", "done", "fail"))))
                     .put("index", JSONObject().put("type", "INTEGER"))
-                    .put("app", JSONObject().put("type", "STRING"))
+                    .put("package", JSONObject().put("type", "STRING"))
                     .put("direction", JSONObject().put("type", "STRING"))
                     .put("say", JSONObject().put("type", "STRING"))
             )
@@ -136,7 +142,7 @@ object Planner {
                     Plan(
                         action = o.optString("action", "fail"),
                         index = o.optInt("index", -1),
-                        app = o.optString("app", ""),
+                        pkg = o.optString("package", "").ifEmpty { o.optString("app", "") },
                         direction = o.optString("direction", "down"),
                         say = o.optString("say", "")
                     )
