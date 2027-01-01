@@ -296,8 +296,10 @@ class TestActivity : ComponentActivity() {
                 check("scroll-action", t7 && vList.scrollY != before7, "scrollY=$before7→${vList.scrollY}")
 
                 // ٨ كتابة في الخانة المختارة
-                fieldA.setText("")
-                fieldB.setText("")
+                withContext(Dispatchers.Main) {
+                    fieldA.setText("")
+                    fieldB.setText("")
+                }
                 val iA = indexOf(fieldA)
                 val t8 = iA >= 0 && svc.typeInto(iA, "مرحبا")
                 delay(500)

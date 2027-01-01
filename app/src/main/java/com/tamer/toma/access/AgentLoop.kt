@@ -57,12 +57,10 @@ object AgentLoop {
         return text to added
     }
 
-    /** انتظار مبني على الأحداث: أول رد فعل للشاشة، وبعده هدوء قصير. */
     private suspend fun awaitQuiet(svc: TomaAccessibilityService) {
-        val started = android.os.SystemClock.uptimeMillis()
-        svc.awaitAfterAction(actedAt = started, firstMs = 300, quietMs = 120, maxMs = QUIET_MAX_MS)
-        val total = android.os.SystemClock.uptimeMillis() - started
-        TomaLog.line("SETTLE", "done", "total=${total}ms")
+        val started = System.currentTimeMillis()
+        svc.awaitQuiet(QUIET_MS, QUIET_MAX_MS)
+        TomaLog.line("WAIT", "quiet", "${System.currentTimeMillis() - started}ms")
     }
 
     suspend fun run(ctx: Context, request: String): Result = withContext(Dispatchers.Default) {
@@ -164,6 +162,7 @@ object AgentLoop {
                 steps += 1
                 VoiceRunner.setPhase("act")
                 val actAt = System.currentTimeMillis()
+                val actedUptime = android.os.SystemClock.uptimeMillis()
                 val outcome = execute(appCtx, svc, cmd, elements)
                 TomaLog.line("ACT", cmd.kind, "done | ${System.currentTimeMillis() - actAt}ms | ${outcome ?: "ok"}")
                 if (outcome != null) {
@@ -173,18 +172,18 @@ object AgentLoop {
                 history.add("${line.take(60)} → اتنفّذ")
                 if (appsMode == "first") appsMode = "none"
 
-                // ٣) بدل التأخير الثابت: بنستنى الشاشة تهدى
+                // بدل التأخير الثابت: نستنى أول رد فعل للشاشة ثم هدوء قصير بـSettleTracker
                 if (svc != null && cmd.kind !in setOf("open_link", "notify", "alarm", "timer", "reminder")) {
                     // بعد فتح تطبيق: بنستنى الباكدج يبقى قدامنا قبل ما نقارن الشاشة
                     if (cmd.kind == "open_app") {
                         val want = cmd.text.trim()
                         val until = System.currentTimeMillis() + 2500
                         while (System.currentTimeMillis() < until && svc.currentPackage() != want) {
-                            delay(100)
+                            delay(80)
                         }
                         TomaLog.line("SCREEN", "pkg-wait", "want=$want | now=${svc.currentPackage()}")
                     }
-                    awaitQuiet(svc)
+                    svc.awaitAfterAction(actedUptime, firstMs = 300, quietMs = 90, maxMs = 600)
                     val after = svc.dumpScreen()
                     svc.setElements(after)
                     val pkgChanged = svc.currentPackage() != pkg
@@ -215,6 +214,11 @@ object AgentLoop {
         val appCtx = ctx.applicationContext
         val svc = TomaAccessibilityService.instance
             ?: return@withContext "خدمة الوصول مش شغالة"
+        val t0 = android.os.SystemClock.uptimeMillis()
+        var actTotalMs = 0L
+        var settleTotalMs = 0L
+        var currentPkg = svc.currentPackage()
+        var currentSerial = svc.windowSerial
         // قراءة الشاشة ممكن تكون اتعملت وقت الكلام — بناخدها لو لسه طازة
         var elements = Prefetch.take(svc) ?: svc.dumpScreen()
         svc.setElements(elements)
@@ -226,26 +230,68 @@ object AgentLoop {
                 out.append("${cmd.kind}: ${cmd.say}\n")
                 break
             }
+            if ((cmd.kind == "tap" || cmd.kind == "long_press") && svc.windowSerial != currentSerial) {
+                out.append("توقفت: النافذة اتغيرت قبل «${raw.take(40)}»\n")
+                break
+            }
             if (!CommandLine.matches(cmd, elements)) {
                 out.append("توقفت: «${raw.take(40)}» مش مطابق للشاشة\n")
                 break
             }
-            val started = System.currentTimeMillis()
+            val startPkg = currentPkg
+            val startSerial = currentSerial
+            val startSig = signature(startPkg, elements)
+            val actStart = android.os.SystemClock.uptimeMillis()
             com.tamer.toma.voice.VoiceRunner.setStep(cmd.kind)
             val err = execute(appCtx, svc, cmd, elements)
-            TomaLog.line("ACT", cmd.kind, "live | ${System.currentTimeMillis() - started}ms | ${err ?: "ok"}")
+            val actTook = android.os.SystemClock.uptimeMillis() - actStart
+            actTotalMs += actTook
+            TomaLog.line("ACT", cmd.kind, "live | ${actTook}ms | ${err ?: "ok"}")
             out.append(if (err == null) "${cmd.kind}: ok\n" else "${cmd.kind}: $err\n")
             if (err != null) break
             com.tamer.toma.voice.VoiceRunner.setStep("")
-            awaitQuiet(svc)
-            val after = svc.dumpScreen()
+            val settleStart = android.os.SystemClock.uptimeMillis()
+            if (cmd.kind == "open_app") {
+                val want = cmd.text.trim()
+                val until = System.currentTimeMillis() + 2000
+                while (System.currentTimeMillis() < until && svc.currentPackage() != want) delay(60)
+            }
+            svc.awaitAfterAction(actStart, firstMs = 300, quietMs = 90, maxMs = 600)
+            settleTotalMs += android.os.SystemClock.uptimeMillis() - settleStart
+            var after = svc.dumpScreen()
+            var afterPkg = svc.currentPackage()
+            var afterSerial = svc.windowSerial
+            // إعادة محاولة واحدة آمنة لو الضغطة ما غيّرتش الشاشة ولا النافذة
+            if (cmd.kind == "tap" &&
+                afterPkg == startPkg &&
+                afterSerial == startSerial &&
+                signature(afterPkg, after) == startSig
+            ) {
+                val el = elements.getOrNull(cmd.index)
+                if (el != null && svc.tapAt(el.bounds.centerX().toFloat(), el.bounds.centerY().toFloat())) {
+                    val retryAt = android.os.SystemClock.uptimeMillis()
+                    out.append("auto-retry tap ${cmd.index}: ok\n")
+                    svc.awaitAfterAction(retryAt, firstMs = 250, quietMs = 90, maxMs = 500)
+                    after = svc.dumpScreen()
+                    afterPkg = svc.currentPackage()
+                    afterSerial = svc.windowSerial
+                }
+            }
             svc.setElements(after)
             val (d, _) = diff(elements, after)
             out.append("الشاشة: $d\n")
             elements = after
+            currentPkg = afterPkg
+            currentSerial = afterSerial
         }
-        val list = ScreenDump.render(elements).take(2500)
-        "النتيجة:\n$out\nالشاشة دلوقتي:\n$list"
+        val totalMs = android.os.SystemClock.uptimeMillis() - t0
+        val appLabel = AppIndex.labelOf(appCtx.packageManager, currentPkg)
+        TomaLog.line(
+            "BENCH", "runLines",
+            "act_ms=$actTotalMs | settle_ms=$settleTotalMs | total_ms=$totalMs | pkg=$currentPkg | serial=$currentSerial"
+        )
+        val list = ScreenDump.render(elements).take(2200)
+        "النافذة الحالية: $appLabel ($currentPkg)\nالنتيجة:\n$out\nالشاشة دلوقتي:\n$list"
     }
 
     /** تنفيذ أمر واحد. بيرجّع رسالة فشل أو null لو مشي. */

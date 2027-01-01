@@ -54,6 +54,7 @@ object Instant {
         "scrollup" to listOf("scroll up", "page up", "up", "اطلع", "اطلع لفوق", "مرر لفوق", "لفوق"),
         "closeapp" to listOf("close it", "close this app", "exit", "quit", "سكر التطبيق", "اغلق التطبيق", "اقفل التطبيق"),
         "closeall" to listOf("close everything", "close all apps", "clear all", "سكر كل التطبيقات", "اغلق كل التطبيقات", "مسح الكل"),
+        "prevapp" to listOf("previous app", "last app", "switch back", "التطبيق اللي فات", "التطبيق السابق", "ارجع للتطبيق اللي فات", "ارجع للي فات"),
         "status" to listOf("status", "what are you doing", "where are you", "انت فين", "ماذا تفعل", "وين وصلت")
     )
 
@@ -74,8 +75,14 @@ object Instant {
     )
 
     private val OPEN_VERBS = listOf(
-        "افتح", "شغل", "فتح", "افتحي", "شغلي", "ادخل", "هات", "وريني",
-        "open", "launch", "start"
+        "افتح لي", "افتحلي", "شغل لي", "شغلي", "ارجع ل", "روح ل", "روح", "وديني",
+        "افتح", "شغل", "فتح", "افتحي", "ادخل", "هات", "وريني",
+        "open", "launch", "start", "go back to", "switch to"
+    )
+
+    private val COMPOUND_MARKERS = listOf(
+        " وابحث", " ودور", " وشغل", " واكتب", " واطلب", " وابعت", " وكلم", " واعمل",
+        " ثم ", " وبعدين", " بعدين", " and ", " then "
     )
 
     /**
@@ -88,7 +95,19 @@ object Instant {
         .replace(Regex("[اويىهء]"), "")
     private val CLOSE_VERBS = listOf("اقفل التطبيق", "اقفل", "close app")
 
-    private fun norm(s: String): String = s
+    private fun normDigits(s: String): String = buildString(s.length) {
+        for (ch in s) {
+            append(
+                when (ch) {
+                    in '\u0660'..'\u0669' -> ('0' + (ch - '\u0660'))
+                    in '\u06F0'..'\u06F9' -> ('0' + (ch - '\u06F0'))
+                    else -> ch
+                }
+            )
+        }
+    }
+
+    private fun norm(s: String): String = normDigits(s)
         .replace('\u064B', ' ').replace('\u064C', ' ').replace('\u064D', ' ')
         .replace('\u064E', ' ').replace('\u064F', ' ').replace('\u0650', ' ')
         .replace('\u0651', ' ').replace('\u0652', ' ')
@@ -173,18 +192,37 @@ object Instant {
             return Hit("market", "", "فتحت متجر بلاي")
         }
 
-        // بحث يوتيوب: «اتفرج على X» أو «دور على X في يوتيوب»
-        Regex("^(?:اتفرج علي|دور علي|ابحث عن) (.+?)(?: في يوتيوب| علي يوتيوب)?$").find(t)?.let { m ->
-            val q = Uri.encode(m.groupValues[1].trim())
-            if (q.isNotEmpty()) return Hit("link", "https://m.youtube.com/results?search_query=$q", "بدور على ${m.groupValues[1].trim()}")
+        // بحث مباشر (يوتيوب / جوجل / خرايط / متجر بلاي) — من غير انتظار الموديل ولا خطوات متعددة
+        listOf(
+            Regex("^(?:افتح يوتيوب و?(?:ابحث عن|دور علي|شغل)|ابحث في يوتيوب عن|دور في يوتيوب علي|شغل) (.+?)(?: في يوتيوب| علي يوتيوب)?$") to
+                { q: String -> Hit("link", "https://m.youtube.com/results?search_query=${Uri.encode(q)}", "بدور في يوتيوب على $q") },
+            Regex("^(?:اتفرج علي) (.+?)(?: في يوتيوب| علي يوتيوب)?$") to
+                { q: String -> Hit("link", "https://m.youtube.com/results?search_query=${Uri.encode(q)}", "بدور على $q") },
+            Regex("^(?:افتح جوجل و?(?:ابحث عن|دور علي)|ابحث في جوجل عن|دور في جوجل علي|ابحث عن|دور علي) (.+?)(?: في جوجل| علي جوجل)?$") to
+                { q: String ->
+                    if (q.contains("يوتيوب")) Hit("link", "https://m.youtube.com/results?search_query=${Uri.encode(q.replace("في يوتيوب", "").replace("علي يوتيوب", "").replace("يوتيوب", "").trim())}", "بدور في يوتيوب")
+                    else Hit("link", "https://www.google.com/search?q=${Uri.encode(q)}", "بدور في جوجل على $q")
+                },
+            Regex("^(?:ابحث في الخرايط عن|دور في الخرايط علي|دور علي مكان|فين مكان) (.+)$") to
+                { q: String -> Hit("link", "geo:0,0?q=${Uri.encode(q)}", "بدور في الخرايط على $q") },
+            Regex("^(?:ابحث في المتجر عن|دور في المتجر علي|ابحث في متجر بلاي عن|دور في بلاي ستور علي) (.+)$") to
+                { q: String -> Hit("link", "market://search?q=${Uri.encode(q)}", "بدور في المتجر على $q") }
+        ).forEach { (rx, build) ->
+            rx.find(t)?.let { m ->
+                val q = m.groupValues[1].trim()
+                if (q.length >= 2) return build(q)
+            }
         }
 
-        // افتح <اسم>
+        // افتح / ارجع لـ <اسم> — مع منع خطف الأوامر المركبة قبل ما الجملة تكمل
+        if (COMPOUND_MARKERS.any { t.contains(it) }) return null
         val openWord = OPEN_VERBS.firstOrNull { t == norm(it) || t.startsWith(norm(it) + " ") } ?: return null
-        val target = t.removePrefix(norm(openWord)).trim()
-        if (target.isEmpty()) return null
+        val target = t.removePrefix(norm(openWord)).removePrefix("ال").trim()
+        val rawTarget = t.removePrefix(norm(openWord)).trim()
+        if (rawTarget.isEmpty()) return null
 
         // تطبيقات النظام بـIntent مباشر
+        TELEPORT[rawTarget]?.let { return Hit("teleport", rawTarget, "فتحت $rawTarget") }
         TELEPORT[target]?.let { return Hit("teleport", target, "فتحت $target") }
 
         // ١) تطبيق مثبّت
@@ -227,6 +265,7 @@ object Instant {
         "scrollup" -> "طلعت"
         "closeapp" -> "قفلت التطبيق"
         "closeall" -> "قفلت الكل"
+        "prevapp" -> "رجعت للتطبيق اللي فات"
         else -> "شغالة"
     }
 
@@ -323,6 +362,11 @@ object Instant {
                     svc.performGlobalAction(
                         android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
                     )
+                }
+                "prevapp" -> {
+                    val svc = com.tamer.toma.access.TomaAccessibilityService.instance
+                        ?: return@runCatching false
+                    svc.switchToPreviousApp()
                 }
                 "status" -> true
                 "teleport" -> {

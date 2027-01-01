@@ -24,20 +24,22 @@ data class UiElement(
         get() = text.ifBlank { desc }.ifBlank { hint }.ifBlank { id }
             .ifBlank { if (editable) "خانة كتابة" else if (clickable) "زرار" else cls.substringAfterLast('.') }
 
-    /** سطر مضغوط للموديل: رقم | نص | كلاس | حدود | أعلام. */
+    /** سطر مضغوط للموديل لتقليل التوكنز وتسريع الرد: رقم | نص | حدود | أعلام. */
     fun compact(): String {
         val flags = buildList {
-            if (clickable) add("قابل للضغط")
-            if (scrollable) add("قابل للسكرول")
-            if (editable) add("خانة كتابة")
-        }.joinToString("،")
-        val b = "[${bounds.left},${bounds.top}][${bounds.right},${bounds.bottom}]"
-        return "$index | ${label.take(80)} | ${cls.substringAfterLast('.')} | $b | $flags"
+            if (editable) add("كتابة")
+            if (clickable) add("ضغط")
+            if (scrollable) add("سكرول")
+        }.joinToString(",")
+        val b = "${bounds.left},${bounds.top}-${bounds.right},${bounds.bottom}"
+        val shortName = label.take(64)
+        return if (flags.isEmpty()) "$index|$shortName|$b" else "$index|$shortName|$b|$flags"
     }
 }
 
 object ScreenDump {
     private const val MAX_ELEMENTS = 70
+    private const val MAX_SCAN = 250
     private const val MAX_DEPTH = 40
 
     /** يمشي على الشجرة بالعرض ويرجّع العناصر المفيدة بس (اللي ليها نص أو وصف). */
@@ -47,7 +49,7 @@ object ScreenDump {
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root to 0)
         val rect = Rect()
-        while (queue.isNotEmpty() && out.size < MAX_ELEMENTS * 4) {
+        while (queue.isNotEmpty() && out.size < MAX_SCAN) {
             val (node, depth) = queue.removeFirst()
             if (depth > MAX_DEPTH) continue
             // العقدة ممكن تموت في نص القراءة (الشاشة اتغيرت) — بنلمّ أي استثناء وبنكمّل

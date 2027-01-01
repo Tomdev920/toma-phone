@@ -105,9 +105,11 @@ object LiveSession {
     @Volatile private var micMuted = 0L
     @Volatile private var muteSince = 0L
     @Volatile private var muteLogged = false
+    @Volatile private var windowMax = 0
     @Volatile private var micStartedAt = 0L
     @Volatile private var micIdleLoggedAt = 0L
     @Volatile private var gatedFrames = 0L
+    @Volatile private var noiseFloor = 0
     @Volatile private var gateLoggedAt = 0L
     @Volatile private var turnArmed = false
     @Volatile private var armedUntil = 0L
@@ -118,14 +120,13 @@ object LiveSession {
     @Volatile private var mediaMuted = false
     /** الفحص مرة واحدة بس في عمر العملية. */
     @Volatile private var probed = false
-    @Volatile private var videoBytes = 0L
-    @Volatile private var videoRateAt = 0L
+    @Volatile private var rollingMax = 0
+    @Volatile private var audioFirstLogged = false
     private var savedMusicVolume = -1
     private var focusRequest: android.media.AudioFocusRequest? = null
     @Volatile private var speechEndedAt = 0L
     @Volatile var useRealtimeConfig = true
-    @Volatile private var rollingMax = 0
-    @Volatile private var audioFirstLogged = false
+    @Volatile private var switchedToMic = false
     @Volatile private var toolBusy = false
     @Volatile private var lastFrameHash = 0
     @Volatile private var lastFrameAt = 0L
@@ -133,7 +134,10 @@ object LiveSession {
     @Volatile private var framesSkipped = 0L
     @Volatile private var sendTextNext = true
     private var screenJob: Job? = null
-    @Volatile private var reconnecting = false
+    @Volatile private var sockId = 0
+    @Volatile private var actionMode = false
+    private val cancelledToolCallIds = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val reconnecting = AtomicBoolean(false)
     @Volatile private var forceFrame = false
     @Volatile private var lastSkipReason = ""
     @Volatile private var encodedFor = 0
@@ -159,7 +163,7 @@ object LiveSession {
 
     fun isActive(): Boolean = active.get()
 
-    fun isReconnecting(): Boolean = reconnecting
+    fun isReconnecting(): Boolean = reconnecting.get()
 
     /** كام مللي ثانية من غير صوت مسموع — للفقاعة. */
     fun silentForMs(): Long {
@@ -204,6 +208,9 @@ object LiveSession {
         speechBlockedLogged = false
         micMuted = 0L
         gatedFrames = 0L
+        rollingMax = 0
+        audioFirstLogged = false
+        noiseFloor = 0
         gateLoggedAt = 0L
         turnArmed = false
         armedUntil = 0L
@@ -211,14 +218,15 @@ object LiveSession {
         armedPeak = 0
         muteSince = 0L
         muteLogged = false
-        rollingMax = 0
-        audioFirstLogged = false
+        windowMax = 0
+        switchedToMic = false
         toolBusy = false
+        actionMode = false
         lastFrameHash = 0
         lastFrameAt = 0L
         framesSent = 0L
         framesSkipped = 0L
-        reconnecting = false
+        reconnecting.set(false)
         speechEndedAt = 0L
         forceFrame = false
         lastSkipReason = ""
@@ -280,7 +288,8 @@ object LiveSession {
             return "إذن المايك مش متفعّل"
         }
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
-        ws = http.newWebSocket(req, Listener(model))
+        sockId += 1
+        ws = http.newWebSocket(req, Listener(model, sockId))
         // المايك مش بيفتح غير بعد setupComplete
         startGuard(app)
         TomaLog.line("LIVE", "start", "model=$model | micPerm=$micOk | resume=${resumeHandle.isNotEmpty()}")
@@ -409,7 +418,7 @@ object LiveSession {
     }
 
     fun startMic(ctx: Context) {
-        // ريكوردر واحد بس: أي واحد قديم بيتقفل الأول، وإلا التاني بياخد سكوت رقمي
+        // ريكوردر واحد بس: أي واحد قديم بيتقفل الأول
         mic?.let {
             TomaLog.line("MIC", "stale-released", "state=${runCatching { it.recordingState }.getOrDefault(-1)}")
             runCatching { it.stop() }
@@ -418,7 +427,7 @@ object LiveSession {
         }
         com.tamer.toma.voice.MicPick.ensure()
         if (com.tamer.toma.voice.MicPick.failed) {
-            TomaLog.line("MIC", "unavailable", "مفيش مصدر صوت شغال")
+            TomaLog.line("MIC", "unavailable", "كل المصادر فشلت تفتح أو تقرأ")
             appCtx?.let { com.tamer.toma.access.BubbleController.showNotice(it, "مش قادر أوصل للمايك") }
             stop("المايك مش متاح")
             return
@@ -482,6 +491,28 @@ object LiveSession {
                 ns?.enabled == true
             } else false
         }.getOrDefault(false)
+        // فحص المستوى: مرة واحدة في عمر العملية، وبيتسجل بس.
+        // السكوت مش دليل على مايك بايظ — اللي مش بيتكلم بيبان زي المايك الميت بالظبط.
+        // وممنوع نغيّر المصدر تلقائيًا: VOICE_COMMUNICATION مع AEC وNS هو اللي بيمنع
+        // إننا نسمع صوتنا، والتنازل عنه بيرجّع الصدى.
+        runCatching {
+            if (probed) return@runCatching
+            probed = true
+            val probe = ByteArray(FRAME_BYTES * 3)
+            val read = opened.read(probe, 0, probe.size)
+            var p0 = 0
+            var i = 0
+            while (i + 1 < read) {
+                val v = ((probe[i].toInt() and 0xFF) or (probe[i + 1].toInt() shl 8)).toShort().toInt()
+                val a = if (v < 0) -v else v
+                if (a > p0) p0 = a
+                i += 2
+            }
+            TomaLog.line("MIC", "level", "peak=$p0 | source=$micSource")
+            if (p0 < 50) {
+                TomaLog.line("MIC", "silent", "peak=$p0 | source=$micSource | المصدر زي ما هو")
+            }
+        }
         TomaLog.line(
             "LIVE", "mic-start",
             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
@@ -594,36 +625,44 @@ object LiveSession {
                         pcmOut[i + 1] = ((scaled shr 8) and 0xFF).toByte()
                         i += 2
                     }
-                    // القمة بعد المكسب هي اللي بتتحسب — قبل المكسب كانت البوابة بترمي كل حاجة
-                    var floorNowRef = maxOf(8, rollingMax * 15 / 100)
                     var gPeak = 0
-                    var g = 0
-                    while (g + 1 < n) {
-                        val v = ((pcmOut[g].toInt() and 0xFF) or (pcmOut[g + 1].toInt() shl 8)).toShort().toInt()
+                    var gi = 0
+                    while (gi + 1 < n) {
+                        val v = ((pcmOut[gi].toInt() and 0xFF) or (pcmOut[gi + 1].toInt() shl 8)).toShort().toInt()
                         val a = if (v < 0) -v else v
                         if (a > gPeak) gPeak = a
-                        g += 2
+                        gi += 2
                     }
                     if (gPeak > micPeak) micPeak = gPeak
-                    if (gPeak >= floorNowRef) lastAudibleAt = now
+                    if (gPeak >= maxOf(8, rollingMax * 15 / 100)) lastAudibleAt = now
                     if (now - micLoggedAt >= 5000) {
                         TomaLog.line(
                             "LIVE", "mic",
                             "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | " +
                                 "gain=x${fmtGain()} | skipped=$micMuted | ${now - micLoggedAt}ms"
                         )
-                        TomaLog.line(
-                            "MIC", "raw",
-                            "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | " +
-                                "read=$n | peak=$peak | gain=x${fmtGain()}"
-                        )
+                        // مكسب ثابت من أول ثانية (مش تدرّج) + ليميتر عند المدى الكامل.
+                        // لو القمة لسه واطية على VOICE_COMMUNICATION بنحوّل لـMIC مرة واحدة.
+                        windowMax = maxOf(micPeak, (windowMax * 2) / 3)
+                        if (!switchedToMic && micSource != MediaRecorder.AudioSource.MIC &&
+                            now - micStartedAt > 3000 && windowMax < 500
+                        ) {
+                            switchedToMic = true
+                            TomaLog.line("LIVE", "mic-switch", "peak=$windowMax واطي — بحوّل لـMIC")
+                            runCatching { opened.stop() }
+                            runCatching { opened.release() }
+                            mic = null
+                            micSource = MediaRecorder.AudioSource.MIC
+                            startMic(ctx)
+                            return@launch
+                        }
                         micLoggedAt = now
                         micPeak = 0
                     }
-                    // بوابة طاقة على المستوى بعد المكسب، وأرضية بتتعاير من قمة آخر ٣٠ ثانية
-                    // على الجهاز نفسه: max(60, rollingMax * 0.12).
-                    // مفيش رقم صوت مطلق خالص: الأرضية نسبة من قمة الجهاز نفسه.
-                    // على جهاز عالي القمة بتستقر في الآلاف، وعلى جهازه حوالي ٣٣ — والحالتين الكلام بيعدي.
+                    // بوابة طاقة: الفريم اللي قمته تحت الأرضية مش بيتبعت.
+                    // الترانسكريبر بيهلوس على السكوت، وده اللي كان بيخلي الموديل يسمع نفسه.
+                    // أرضية متحركة: ضجيج الغرفة * 3، وبحد أدنى ثابت
+                    // مفيش رقم صوت مطلق: الأرضية نسبة من قمة الجهاز نفسه
                     if (gPeak > rollingMax) rollingMax = gPeak
                     rollingMax = (rollingMax * 995) / 1000
                     val floorNow = maxOf(8, rollingMax * 15 / 100)
@@ -727,23 +766,6 @@ object LiveSession {
                 // ولا لما مفيش مايك شغال ولا الموديل مشغول
                 if (micChunks == 0L && !speaking) continue
                 val pkg = runCatching { svc.currentPackage() }.getOrDefault("?")
-                // تطبيقنا نفسه: مفيش فريمات — هو بيقرا اللوج
-                if (pkg == appCtx?.packageName) {
-                    if (lastSkipReason != "own") {
-                        lastSkipReason = "own"
-                        TomaLog.line("VIDEO", "hold", "own-app")
-                    }
-                    continue
-                }
-                // قرار التصوير من الأحداث، قبل أي screenshot
-                val changedAt = com.tamer.toma.access.TomaAccessibilityService.contentChangedAt
-                if (!forceFrame && changedAt <= lastFrameAt) {
-                    if (lastSkipReason != "unchanged") {
-                        lastSkipReason = "unchanged"
-                        TomaLog.line("VIDEO", "hold", "unchanged")
-                    }
-                    continue
-                }
                 val els = runCatching { svc.dumpScreen() }.getOrDefault(emptyList())
                 val numbered = runCatching { com.tamer.toma.access.ScreenDump.render(els) }.getOrDefault("")
                 // بصمة الشاشة: الباكدج + كل عنصر بلبه وقيمته وحدوده ومعرّفه وأعلامه
@@ -832,23 +854,51 @@ object LiveSession {
                         "LIVE", "video",
                         "n=$framesSent | bytes=${frame.size} | skipped=$framesSkipped | pkg=$pkg"
                     )
-                    videoBytes += frame.size.toLong()
-                    val vNow = SystemClock.elapsedRealtime()
-                    if (videoRateAt == 0L) videoRateAt = vNow
-                    if (vNow - videoRateAt >= 60_000) {
-                        TomaLog.line(
-                            "VIDEO", "rate",
-                            "frames=$framesSent | skipped=$framesSkipped | bytes=$videoBytes | " +
-                                "${(vNow - videoRateAt) / 1000}s"
-                        )
-                        framesSent = 0
-                        framesSkipped = 0
-                        videoBytes = 0
-                        videoRateAt = vNow
-                    }
                 }
             }
         }
+    }
+
+    /** يلتقط صورة الشاشة الحالية ويبعتها فورًا قبل toolResponse عشان الموديل يشوف النافذة الجديدة مش القديمة. */
+    private fun pushScreenNow(): Int {
+        if (!ready || ws == null) return 0
+        val svc = com.tamer.toma.access.TomaAccessibilityService.instance ?: return 0
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var fresh: ByteArray? = null
+        com.tamer.toma.access.BubbleController.hideBriefly {
+            runCatching {
+                val bmp = svc.takeScreenBitmap()
+                if (bmp != null) {
+                    val w = 768
+                    val h = (bmp.height * w / bmp.width.coerceAtLeast(1)).coerceAtLeast(1)
+                    val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
+                    val bos = java.io.ByteArrayOutputStream()
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, bos)
+                    fresh = bos.toByteArray()
+                    runCatching { scaled.recycle() }
+                    runCatching { bmp.recycle() }
+                }
+            }.onFailure { TomaLog.line("LIVE", "video-fail", it.javaClass.simpleName) }
+            latch.countDown()
+        }
+        latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        val bytes = fresh ?: return 0
+        val ok = send(
+            JSONObject().put(
+                "realtimeInput",
+                JSONObject().put(
+                    "video",
+                    JSONObject()
+                        .put("mimeType", "image/jpeg")
+                        .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                )
+            )
+        )
+        if (ok) {
+            lastFrameAt = SystemClock.elapsedRealtime()
+            framesSent += 1
+        }
+        return if (ok) bytes.size else 0
     }
 
     /** بيرجّع كل حالة الجلسة لأولها ويفتح سوكيت جديد. */
@@ -877,6 +927,9 @@ object LiveSession {
         speechBlockedLogged = false
         micMuted = 0L
         gatedFrames = 0L
+        rollingMax = 0
+        audioFirstLogged = false
+        noiseFloor = 0
         gateLoggedAt = 0L
         turnArmed = false
         armedUntil = 0L
@@ -889,7 +942,7 @@ object LiveSession {
         lastFrameHash = 0
         encodedFor = 0
         encodedJpeg = null
-        reconnecting = false
+        reconnecting.set(false)
         speechEndedAt = 0L
         forceFrame = false
         lastSkipReason = ""
@@ -907,10 +960,12 @@ object LiveSession {
         armedPeak = 0
         val old = ws
         ws = null
+        sockId += 1
+        cancelledToolCallIds.clear()
         runCatching { old?.cancel() }
         val reopenAt = SystemClock.elapsedRealtime()
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
-        ws = http.newWebSocket(req, Listener(model))
+        ws = http.newWebSocket(req, Listener(model, sockId))
         TomaLog.line("LIVE", "reopen", "model=$model | ${SystemClock.elapsedRealtime() - reopenAt}ms")
         return null
     }
@@ -920,8 +975,7 @@ object LiveSession {
      * وبنجرب 1s ثم 2s ثم 4s. تلات مرات فشل = رجوع للوضع العادي ورسالة في الفقاعة.
      */
     fun reconnectNow(reason: String) {
-        if (reconnecting || !active.get()) return
-        reconnecting = true
+        if (!reconnecting.compareAndSet(false, true) || !active.get()) return
         scope.launch {
             var attempt = 0
             while (active.get()) {
@@ -940,7 +994,7 @@ object LiveSession {
                         TomaLog.line("LIVE", "reconnected", "attempts=$attempt | ${took}ms")
                         com.tamer.toma.data.Recover.hit("reconnected", took, attempt)
                         if (mic == null) startMic(ctx)
-                        reconnecting = false
+                        reconnecting.set(false)
                         return@launch
                     }
                     TomaLog.line("LIVE", "reconnect-fail", "مفيش setupComplete في 8 ثواني")
@@ -948,7 +1002,7 @@ object LiveSession {
                     TomaLog.line("LIVE", "reconnect-fail", err)
                 }
             }
-            reconnecting = false
+            reconnecting.set(false)
         }
     }
 
@@ -1048,14 +1102,7 @@ object LiveSession {
             while (isActive && active.get()) {
                 delay(5_000)
                 val now = SystemClock.elapsedRealtime()
-                // تدوير استباقي: الجلسات اللي شفناها بتعيش ٧–٥٦ ثانية قبل ما تقع،
-                // فبنبدّلها إحنا في هدوء بدل ما نستنى تايم أوت ٣٢ ثانية
-                if (ready && !reconnecting && now - sessionOpenedAt > ROTATE_MS) {
-                    TomaLog.line("LIVE", "rotate", "عمر الجلسة ${(now - sessionOpenedAt) / 1000}s — ببدّل")
-                    com.tamer.toma.data.Recover.hit("rotate", now - sessionOpenedAt, 0)
-                    reconnectNow("تدوير")
-                    continue
-                }
+                // نعتمد على goAway وsessionResumption بدل التدوير القسري كل 45 ثانية أثناء الكلام.
                 if (now - lastActivity > IDLE_CLOSE_MS) {
                     TomaLog.line("LIVE", "guard", "سكوت ${IDLE_CLOSE_MS / 1000}s — بقفل")
                     stop("سكوت")
@@ -1102,9 +1149,10 @@ object LiveSession {
 
     // ---------- الاستقبال ----------
 
-    private class Listener(val model: String) : WebSocketListener() {
+    private class Listener(val model: String, val id: Int) : WebSocketListener() {
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (id != LiveSession.sockId) return
             LiveSession.openAt = SystemClock.elapsedRealtime()
             TomaLog.line("LIVE", "open", "${LiveSession.openAt - LiveSession.startedAt}ms")
             // نسخة طبق الأصل من الإعداد اللي شغال في tom-client (Gemini.setup):
@@ -1156,6 +1204,12 @@ object LiveSession {
                     .put("inputAudioTranscription", JSONObject())
                     .put("outputAudioTranscription", JSONObject())
                     .put("contextWindowCompression", JSONObject().put("sliding_window", JSONObject()))
+                    .put(
+                        "sessionResumption",
+                        JSONObject().apply {
+                            if (LiveSession.resumeHandle.isNotBlank()) put("handle", LiveSession.resumeHandle)
+                        }
+                    )
                     .put(
                         "tools",
                         JSONArray().put(
@@ -1210,6 +1264,7 @@ object LiveSession {
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (id != LiveSession.sockId) return
             LiveSession.lastActivity = SystemClock.elapsedRealtime()
             frames += 1
             if (!firstFrameLogged) {
@@ -1251,13 +1306,29 @@ object LiveSession {
                 if (LiveSession.mic == null) {
                     LiveSession.appCtx?.let { c -> LiveSession.scope.launch { LiveSession.startMic(c) } }
                 }
+                LiveSession.forceFrame = true
                 LiveSession.appCtx?.let { c -> LiveSession.startScreen(c) }
             }
-            // استئناف
+            // استئناف + goAway + إلغاء الأدوات
             o.optJSONObject("sessionResumptionUpdate")?.let {
                 if (it.optBoolean("resumable", false)) {
                     LiveSession.resumeHandle = it.optString("newHandle").orEmpty()
                     TomaLog.line("LIVE", "resume-handle", "len=${LiveSession.resumeHandle.length}")
+                }
+            }
+            if (o.has("goAway")) {
+                TomaLog.line("LIVE", "go-away", "السيرفر طلب إعادة الاتصال — بفتح جلسة جديدة")
+                LiveSession.reconnectNow("goAway")
+                return
+            }
+            o.optJSONObject("toolCallCancellation")?.let { cancel ->
+                val ids = cancel.optJSONArray("ids") ?: cancel.optJSONArray("functionIds")
+                if (ids != null) {
+                    for (i in 0 until ids.length()) {
+                        val cid = ids.optString(i)
+                        if (cid.isNotBlank()) LiveSession.cancelledToolCallIds.add(cid)
+                    }
+                    TomaLog.line("LIVE", "tool-cancel", "count=${ids.length()}")
                 }
             }
             // النص اللي الموديل سمعه / قاله — ده اللي بيظهر في اللوحة وفي اللوج
@@ -1277,6 +1348,7 @@ object LiveSession {
                 val canArm = energySeen && !speaking && !tail && mic != null
                 if (canArm) {
                     turnArmed = true
+                    actionMode = false
                     armedUntil = SystemClock.elapsedRealtime() + 3000
                     TomaLog.line("LIVE", "arm", "peak=$armedPeak | speaking=$speaking")
                 } else if (!turnArmed) {
@@ -1285,12 +1357,7 @@ object LiveSession {
                         "energy=$energySeen | speaking=$speaking | tail=$tail | mic=${mic != null}"
                     )
                 }
-                val low = it.lowercase()
-                val confirmTokens = low.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
-                val yesWords = listOf("ايوه", "أيوه", "تمام", "موافق", "اكد", "أكد", "yes", "ok", "confirm", "يلا")
-                if (pendingVerb.isNotEmpty() && !speaking &&
-                    confirmTokens.any { t -> yesWords.any { it == t } }
-                ) {
+                if (pendingVerb.isNotEmpty() && !speaking && LiveSession.isStrictConfirm(it)) {
                     confirmed = true
                     TomaLog.line("GATE", "confirmed", pendingVerb)
                 }
@@ -1324,6 +1391,8 @@ object LiveSession {
                                     LiveSession.speechBlockedLogged = true
                                     TomaLog.line("LIVE", "speech-blocked", "no-user-turn")
                                 }
+                            } else if (LiveSession.actionMode) {
+                                // وضع صامت بعد التنفيذ عشان ما ترغيش بين الخطوات
                             } else {
                                 TomaLog.line("LIVE", "audio-in", "bytes=${pcm.size} | ${inline.optString("mimeType")}")
                                 LiveSession.play(pcm)
@@ -1354,40 +1423,44 @@ object LiveSession {
                 com.tamer.toma.voice.VoiceRunner.resetInstant()
                 VoiceRunner.setPhase("listen")
             }
-            // أداة
+            // أداة: معالجة جميع functionCalls في الرسالة (وليس الأول فقط)
             val calls = o.optJSONObject("toolCall")?.optJSONArray("functionCalls")
             if (calls != null && calls.length() > 0 &&
                 !turnArmed && SystemClock.elapsedRealtime() > armedUntil
             ) {
-                // مفيش كلام من المستخدم في الدور ده — بنرفض التنفيذ
-                val c0 = calls.optJSONObject(0)
-                val id0 = c0?.optString("id").orEmpty()
                 TomaLog.line(
                     "LIVE", "tool-blocked",
                     "no-user-speech | peak=${micPeak} | heard=${heardText.take(40)}"
                 )
-                val resp = JSONObject().put(
-                    "toolResponse",
-                    JSONObject().put(
-                        "functionResponses",
-                        JSONArray().put(
-                            JSONObject().put("id", id0).put("name", "run")
-                                .put("response", JSONObject().put("result", "مفيش كلام من المستخدم — استنى"))
-                        )
+                val blocked = JSONArray()
+                for (i in 0 until calls.length()) {
+                    val ci = calls.optJSONObject(i) ?: continue
+                    blocked.put(
+                        JSONObject().put("id", ci.optString("id")).put("name", ci.optString("name", "run"))
+                            .put("response", JSONObject().put("result", "مفيش كلام من المستخدم — استنى"))
                     )
-                )
+                }
+                val resp = JSONObject().put("toolResponse", JSONObject().put("functionResponses", blocked))
                 webSocket.send(resp.toString())
                 return
             }
             if (calls != null && calls.length() > 0) {
-                if (calls.length() > 1) {
-                    TomaLog.line("LIVE", "tool-batch", "عدد=${calls.length()} — بيتنفذوا بالترتيب")
+                val ctx = LiveSession.appCtx ?: return
+                val validCalls = ArrayList<Triple<String, String, String>>()
+                for (i in 0 until calls.length()) {
+                    val c = calls.optJSONObject(i) ?: continue
+                    val cid = c.optString("id")
+                    val cname = c.optString("name", "run")
+                    if (cid.isNotBlank() && cid in LiveSession.cancelledToolCallIds) {
+                        TomaLog.line("LIVE", "tool-skip-cancelled", cid)
+                        continue
+                    }
+                    val lines = c.optJSONObject("args")?.optString("lines").orEmpty()
+                    validCalls.add(Triple(cid, cname, lines))
                 }
-                for (ci in 0 until calls.length()) {
-                val c = calls.optJSONObject(ci) ?: continue
-                val id = c.optString("id")
-                val lines = c.optJSONObject("args")?.optString("lines").orEmpty()
-                TomaLog.line("LIVE", "tool", "id=$id | ${lines.take(80)}")
+                if (validCalls.isEmpty()) return
+                val allLines = validCalls.joinToString("\n") { it.third }
+                TomaLog.line("LIVE", "tool", "calls=${validCalls.size} | ${allLines.take(80)}")
                 if (LiveSession.firstActionAt == 0L) {
                     LiveSession.firstActionAt = SystemClock.elapsedRealtime() - LiveSession.openAt
                     val se = LiveSession.speechEndedAt
@@ -1397,23 +1470,19 @@ object LiveSession {
                         "آخر كلامه → أول أداة | ${if (gap >= 0) "${gap}ms" else "مفيش speech-end"}"
                     )
                 }
-                val ctx = LiveSession.appCtx
-                val danger = LiveSession.dangerousVerb(lines)
+                val danger = LiveSession.dangerousVerb(allLines)
                 if (danger != null && !LiveSession.confirmed) {
                     LiveSession.pendingVerb = danger
                     LiveSession.confirmed = false
-                    TomaLog.line("GATE", "ask", "$danger | ${lines.take(50)}")
-                    val askResp = JSONObject().put(
-                        "toolResponse",
-                        JSONObject().put(
-                            "functionResponses",
-                            JSONArray().put(
-                                JSONObject().put("id", id).put("name", "run")
-                                    .put("response", JSONObject().put("result", "محتاج تأكيد منه على «$danger» الأول"))
-                            )
+                    TomaLog.line("GATE", "ask", "$danger | ${allLines.take(50)}")
+                    val askResponses = JSONArray()
+                    validCalls.forEach { (cid, cname, _) ->
+                        askResponses.put(
+                            JSONObject().put("id", cid).put("name", cname)
+                                .put("response", JSONObject().put("result", "محتاج تأكيد منه على «$danger» الأول"))
                         )
-                    )
-                    webSocket.send(askResp.toString())
+                    }
+                    webSocket.send(JSONObject().put("toolResponse", JSONObject().put("functionResponses", askResponses)).toString())
                     return
                 }
                 if (danger != null && LiveSession.confirmed) {
@@ -1421,26 +1490,34 @@ object LiveSession {
                     LiveSession.confirmed = false
                     LiveSession.pendingVerb = ""
                 }
-                LiveSession.enqueueLines(ctx ?: return, lines) { result ->
-                    val resp = JSONObject().put(
-                        "toolResponse",
-                        JSONObject().put(
-                            "functionResponses",
-                            JSONArray().put(
-                                JSONObject().put("id", id).put("name", "run")
+                LiveSession.actionMode = true
+                LiveSession.flushOut()
+                LiveSession.enqueueLines(ctx, allLines) { result ->
+                    val frameStart = SystemClock.elapsedRealtime()
+                    val frameBytes = LiveSession.pushScreenNow()
+                    val frameMs = SystemClock.elapsedRealtime() - frameStart
+                    TomaLog.line("BENCH", "live-frame", "frame_ms=$frameMs | kb=${"%.1f".format(frameBytes / 1024.0)}")
+                    val responses = JSONArray()
+                    validCalls.forEach { (cid, cname, _) ->
+                        if (cid.isBlank() || cid !in LiveSession.cancelledToolCallIds) {
+                            responses.put(
+                                JSONObject().put("id", cid).put("name", cname)
                                     .put("response", JSONObject().put("result", result))
                             )
-                        )
-                    )
-                    runCatching { webSocket.send(resp.toString()) }
-                    TomaLog.line("LIVE", "tool-done", "result=${result.take(60)}")
-                    VoiceRunner.setPhase("speak")
-                }
+                        }
+                    }
+                    if (responses.length() > 0 && id == LiveSession.sockId) {
+                        val resp = JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses))
+                        runCatching { webSocket.send(resp.toString()) }
+                    }
+                    TomaLog.line("LIVE", "tool-done", "calls=${responses.length()} | result=${result.take(60)}")
+                    VoiceRunner.setPhase("listen")
                 }
             }
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (id != LiveSession.sockId) return
             TomaLog.line(
                 "LIVE", "fail",
                 "${t.javaClass.simpleName}: ${(t.message ?: "").take(120)} | http=${response?.code} | " +
@@ -1451,10 +1528,12 @@ object LiveSession {
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            if (id != LiveSession.sockId) return
             TomaLog.line("LIVE", "closing", "$code | ${reason.take(120)}")
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (id != LiveSession.sockId) return
             TomaLog.line("LIVE", "closed", "$code | $reason")
             if (!LiveSession.active.get()) return
             val rejected = code == 1007 || code == 1008 ||
@@ -1492,8 +1571,7 @@ object LiveSession {
             val prev = seenCommands[key]
             if (prev != null && now - prev < 15_000) {
                 TomaLog.line("CMD", "dup", lines.take(50))
-                // لازم نرجّع رد للأداة، وإلا السيرفر (BLOCKING) بيفضل مستني للأبد
-                onDone("الأمر ده اتنفذ لسه")
+                onDone("تم تجاهل أمر مكرر نُفّذ منذ لحظات.")
                 return
             }
             seenCommands[key] = now
@@ -1531,31 +1609,47 @@ object LiveSession {
         .replace(Regex("\\s+"), " ")
         .trim()
 
-    /** الأفعال الخطيرة بتنفّذ بعد تأكيد بكلام حقيقي في دور تالي. */
-    private val DANGEROUS = listOf("send", "pay", "delete", "call", "publish", "post", "ابعت", "ادفع", "امسح", "احذف", "اتصل", "انشر")
+    /** الأفعال الخطيرة: تُفحص من الفعل الفعلي في السطر (CommandLine.parse) مش substring عشوائي. */
+    private val DANGEROUS_VERBS = setOf("call", "sms")
+    private val DANGEROUS_WORDS = setOf("send", "pay", "delete", "publish", "ابعت", "ادفع", "امسح", "احذف", "اتصل", "انشر")
+    private val STRICT_CONFIRM_WORDS = setOf(
+        "ايوه", "أيوه", "اه", "أه", "نعم", "تمام", "موافق", "اكد", "أكد", "نفذ", "نفّذ",
+        "yes", "yeah", "yep", "ok", "okay", "confirm", "approved", "go ahead", "do it"
+    )
+
+    fun isStrictConfirm(raw: String): Boolean {
+        val cleaned = raw.lowercase()
+            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return cleaned.isNotEmpty() && cleaned in STRICT_CONFIRM_WORDS
+    }
 
     fun dangerousVerb(lines: String): String? {
-        // بنشيل الروابط والنص المقتبس، وبعدين بنقارن كلمة كاملة
-        val cleaned = lines
-            .replace(Regex("https?://\\S+"), " ")
-            .replace(Regex("\"[^\"]*\""), " ")
-            .lowercase()
-        val tokens = cleaned.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
-        return DANGEROUS.firstOrNull { d -> tokens.contains(d.lowercase()) }
+        for (raw in lines.split("\n")) {
+            val cmd = com.tamer.toma.data.CommandLine.parse(raw) ?: continue
+            if (cmd.kind in DANGEROUS_VERBS) return cmd.kind
+            if (cmd.kind == "tap" || cmd.kind == "long_press") {
+                val tokens = cmd.label.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+                val hit = tokens.firstOrNull { it in DANGEROUS_WORDS }
+                if (hit != null) return hit
+            }
+        }
+        return null
     }
 
     private val SYSTEM = """
-        إنت تومة، مساعدة صوتية على موبايل تامر. بتتكلم مصري قصير، وبتنفّذ أوامر على الشاشة بأداة run.
-        لما تحتاج تعمل حاجة على الموبايل نادي run بسطور، سطر واحد لكل خطوة:
+        إنت تومة، مساعدة صوتية سريعة جدًا على موبايل تامر. بتنفّذي أوامر على الشاشة بأداة run.
+        لما تحتاجي تعملي حاجة على الموبايل نادي run فورًا من غير أي كلام أو شرح قبله:
         tap <رقم> <اسم> | long_press <رقم> <اسم> | type <رقم أو -> <نص> | enter | scroll <up|down>
         swipe <x1> <y1> <x2> <y2> | drag <x1> <y1> <x2> <y2> | back | home | recents
         open_app <باكدج> | open_link <لينك> | alarm <ساعة> <دقيقة> <اسم> | timer <ثواني> <اسم>
         reminder <نص> | call <رقم أو اسم> | sms <رقم> <نص> | toggle <wifi|bluetooth|brightness|torch>
         notify <عنوان> | <نص> | media <play|pause|next|prev> | done | fail <السبب>
-        الأرقام لازم تكون من قايمة الشاشة اللي بترجعلك في نتيجة الأداة.
-        متقولش إنك عملت حاجة قبل ما الأداة ترجّع إنها اتعملت.
-        متشرحش قبل التنفيذ: نادي run على طول.
-        بعد التنفيذ قول جملة واحدة قصيرة بس.
-        لو كلامه جزء ناقص مش فيه فعل واضح، واللي قبله كان ملتبس، اسأله سؤال قصير للتوضيح بدل ما تخمّن.
+        قواعد السرعة والدقة:
+        - التزمي باسم التطبيق/النافذة اللي بيرجعلك في «النافذة الحالية» واستخدمي أرقام الشاشة اللي رجعتلك بس.
+        - لو هتفتحي يوتيوب أو جوجل وتبحثي جواهم، استخدمي open_link المباشر لنتائج البحث بدل خطوات متعددة.
+        - متقوليش إنك عملت حاجة قبل ما الأداة ترجّع إنها اتعملت.
+        - بعد التنفيذ اسكتي إلا لو فيه خطأ أو سؤال توضيحي قصير جدًا.
     """.trimIndent()
 }

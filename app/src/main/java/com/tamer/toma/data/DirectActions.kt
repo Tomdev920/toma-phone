@@ -551,8 +551,13 @@ object DirectActions {
                 android.app.PendingIntent.FLAG_IMMUTABLE
             )
             val parts = sms.divideMessage(text)
-            if (parts.size > 1) sms.sendMultipartTextMessage(num, null, parts, null, null)
-            else sms.sendTextMessage(num, null, text, pi, null)
+            if (parts.size > 1) {
+                val sentIntents = ArrayList<android.app.PendingIntent>(parts.size)
+                repeat(parts.size) { sentIntents.add(pi) }
+                sms.sendMultipartTextMessage(num, null, parts, sentIntents, null)
+            } else {
+                sms.sendTextMessage(num, null, text, pi, null)
+            }
             true
         }.getOrElse {
             TomaLog.line("DIRECT", "sms-failed", "${it.message ?: it.javaClass.simpleName}")
@@ -634,7 +639,7 @@ object DirectActions {
         val t = p.target.ifBlank { p.text }.trim().lowercase()
         return when {
             t.contains("wifi") || t.contains("واي") || t.contains("وايفاي") -> wifi(ctx, p)
-            t.contains("blue") || t.contains("بلوتو") -> bluetooth(ctx)
+            t.contains("blue") || t.contains("بلوتو") -> bluetooth(ctx, p)
             t.contains("bright") || t.contains("سطوع") || t.contains("نور") -> brightness(ctx, p)
             t.contains("torch") || t.contains("flash") || t.contains("كشاف") || t.contains("فلاش") -> torch(ctx, p)
             else -> Res(false, "مش عارف أفتح/أقفل إيه بالظبط — واي فاي ولا بلوتوث ولا سطوع ولا كشاف؟")
@@ -659,11 +664,16 @@ object DirectActions {
         else Res(false, "مقدرتش أفتح الواي فاي ولا لوحته")
     }
 
-    private fun bluetooth(ctx: Context): Res {
+    private fun bluetooth(ctx: Context, p: Planner.Plan): Res {
         val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
             ?: return Res(false, "الجهاز مافيهوش بلوتوث")
         if (Build.VERSION.SDK_INT >= 31) need(ctx, Manifest.permission.BLUETOOTH_CONNECT)?.let { return it }
+        val raw = p.text.lowercase()
+        val wantOff = raw.contains("قفل") || raw.contains("اقفل") || raw.contains("off") || raw.contains("disable")
+        val wantOn = raw.contains("فتح") || raw.contains("افتح") || raw.contains("شغل") || raw.contains("on") || raw.contains("enable")
         val on = runCatching { adapter.isEnabled }.getOrDefault(false)
+        if (wantOff && !on) return Res(true, "البلوتوث مقفول أصلًا")
+        if (wantOn && on) return Res(true, "البلوتوث مفتوح أصلًا")
         if (on) {
             val off = runCatching { adapter.disable() }.getOrDefault(false)
             Thread.sleep(800)
@@ -725,7 +735,7 @@ object DirectActions {
                     }
                 }
             }
-            cm.registerTorchCallback(cb, null)
+            cm.registerTorchCallback(cb, android.os.Handler(android.os.Looper.getMainLooper()))
             cm.setTorchMode(id, want)
             val got = latch.await(2, TimeUnit.SECONDS)
             runCatching { cm.unregisterTorchCallback(cb) }
@@ -747,7 +757,9 @@ object DirectActions {
     private const val CHANNEL = "toma_notes"
 
     private fun notify(ctx: Context, p: Planner.Plan): Res {
-        need(ctx, Manifest.permission.POST_NOTIFICATIONS)?.let { return it }
+        if (Build.VERSION.SDK_INT >= 33) {
+            need(ctx, Manifest.permission.POST_NOTIFICATIONS)?.let { return it }
+        }
         val title = p.title.ifBlank { "تومة" }
         val text = p.text.ifBlank { p.say }.ifBlank { "إشعار من تومة" }
         val id = ((System.currentTimeMillis() / 1000) % 100000).toInt()

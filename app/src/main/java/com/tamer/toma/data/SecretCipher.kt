@@ -45,7 +45,10 @@ object SecretCipher {
             System.arraycopy(iv, 0, combined, 1, iv.size)
             System.arraycopy(data, 0, combined, 1 + iv.size, data.size)
             PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
-        }.getOrDefault(plain)
+        }.getOrElse {
+            TomaLog.line("SEC", "encrypt-failed", it.javaClass.simpleName)
+            ""
+        }
     }
 
     fun decrypt(stored: String): String {

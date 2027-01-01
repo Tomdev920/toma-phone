@@ -126,9 +126,7 @@ private fun HomeScreen() {
 
     var command by remember { mutableStateOf("") }
     var lastResult by remember { mutableStateOf("") }
-    var commands by mutableStateOf(CommandLog.load(ctx))
-    // القايمة بتتقرأ من جديد مع كل نتيجة جديدة — قبل كده كانت بتتحمّل مرة واحدة وتفضل قديمة
-    androidx.compose.runtime.LaunchedEffect(lastResult) { commands = CommandLog.load(ctx) }
+    var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
 
@@ -156,9 +154,12 @@ private fun HomeScreen() {
         com.tamer.toma.voice.VoiceLoop.toggle(ctx)
     }
 
-    // نتيجة الأمر بتتحدّث من المسار الواحد
+    // نتيجة الأمر وقائمة آخر الأوامر تتحدّث من المسار الواحد
     androidx.compose.runtime.LaunchedEffect(vstate.lastSay) {
         if (vstate.lastSay.isNotBlank()) lastResult = vstate.lastSay
+    }
+    androidx.compose.runtime.LaunchedEffect(vstate.lastAt) {
+        commands = CommandLog.load(ctx)
     }
 
     Column(

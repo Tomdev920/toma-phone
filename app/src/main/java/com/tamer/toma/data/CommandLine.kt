@@ -39,11 +39,14 @@ object CommandLine {
             }
             "type" -> {
                 val first = rest.substringBefore(' ')
-                val idx = first.toIntOrNull() ?: -1
-                // «type - مرحبا» و«type 3 مرحبا» و«type مرحبا» كلهم لازم يكتبوا النص بس
-                val body = if (idx >= 0 || first == "-") rest.substringAfter(' ', "").trim() else rest.trim()
+                val idx = first.toIntOrNull()
+                val body = when {
+                    idx != null -> rest.substringAfter(' ', "").trim()
+                    first == "-" -> rest.substringAfter(' ', "").trim()
+                    else -> rest.trim()
+                }
                 if (body.isEmpty()) return Cmd("fail", say = "«type» من غير نص")
-                Cmd("type", index = idx, text = body)
+                Cmd("type", index = idx ?: -1, text = body)
             }
             "swipe", "drag" -> {
                 val p = rest.split(' ').filter { it.isNotBlank() }

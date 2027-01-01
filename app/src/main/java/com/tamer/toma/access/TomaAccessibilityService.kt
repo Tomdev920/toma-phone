@@ -20,12 +20,10 @@ class TomaAccessibilityService : AccessibilityService() {
         var instance: TomaAccessibilityService? = null
             private set
         fun isConnected(): Boolean = instance != null
-
-        /** آخر لحظة الشاشة اتغير فيها فعلًا (من غير تطبيقنا). */
-        @Volatile var contentChangedAt = 0L
     }
 
     @Volatile private var lastElements: List<UiElement> = emptyList()
+    val settle = SettleTracker()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -37,11 +35,14 @@ class TomaAccessibilityService : AccessibilityService() {
         TomaLog.line("A11Y", "connected", "")
     }
 
-    /** متتبّع استقرار الشاشة بالأحداث بدل الاستطلاع كل ٥٠ مللي. */
-    val settle = SettleTracker()
-
-    /** آخر حدث جاي من تطبيق تاني — أساس انتظار الهدوء. */
+    /** آخر حدث جاي من تطبيق تاني — أساس انتظار الهدوء وتتبع النافذة الحالية والسابقة. */
     @Volatile private var lastForeignEventAt = 0L
+    @Volatile var currentPkg: String = ""
+        private set
+    @Volatile var previousPkg: String = ""
+        private set
+    @Volatile var windowSerial: Long = 0L
+        private set
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         runCatching {
@@ -50,30 +51,37 @@ class TomaAccessibilityService : AccessibilityService() {
             if (pkg.isNotEmpty() && pkg != packageName) {
                 lastForeignEventAt = System.currentTimeMillis()
                 settle.note()
-                // ختم تغيير المحتوى: عليه بنقرر نصور ولا لأ، قبل أي screenshot
-                val type = event?.eventType ?: 0
-                if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-                    type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                ) {
-                    contentChangedAt = System.currentTimeMillis()
+                if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    if (pkg != currentPkg) {
+                        if (currentPkg.isNotEmpty() &&
+                            currentPkg != "com.android.systemui" &&
+                            pkg != "com.android.systemui"
+                        ) {
+                            previousPkg = currentPkg
+                        }
+                        currentPkg = pkg
+                        windowSerial += 1L
+                    }
                 }
             }
         }.onFailure { TomaLog.line("A11Y", "event-error", (it.message ?: "").take(100)) }
     }
 
-    /** بيستنى لحد ما الشاشة تهدى: quietMs من غير حدث، وبسقف maxMs. */
+    /** رجوع فوري لآخر تطبيق حقيقي كان مفتوح قبل الحالي. */
+    fun switchToPreviousApp(): Boolean {
+        val prev = previousPkg.trim()
+        if (prev.isEmpty() || prev == currentPkg) return false
+        return launchPackage(prev)
+    }
+
+    /** بيستنى لحد ما الشاشة تهدى باستخدام SettleTracker المبني على الأحداث. */
     suspend fun awaitQuiet(quietMs: Long, maxMs: Long) {
         val since = android.os.SystemClock.uptimeMillis()
         settle.awaitQuiet(since = since - quietMs, quietMs = quietMs, maxMs = maxMs)
     }
 
-    /** أول رد فعل للشاشة بعد أمر بدأ عند actedAt، وبعده هدوء قصير. */
-    suspend fun awaitAfterAction(
-        actedAt: Long,
-        firstMs: Long = 300,
-        quietMs: Long = 120,
-        maxMs: Long = 1000
-    ) {
+    /** بيستنى أول رد فعل للشاشة بعد أمر بدأ عند actedAt، ثم فترة هدوء قصيرة. */
+    suspend fun awaitAfterAction(actedAt: Long, firstMs: Long = 300, quietMs: Long = 120, maxMs: Long = 1000) {
         settle.afterAction(actedAt = actedAt, firstMs = firstMs, quietMs = quietMs, maxMs = maxMs)
     }
 
@@ -127,9 +135,12 @@ class TomaAccessibilityService : AccessibilityService() {
         return out
     }
 
-    /** باكدج الشاشة اللي قدامنا دلوقتي — للّوج. */
-    fun currentPackage(): String =
-        runCatching { rootInActiveWindow?.packageName?.toString().orEmpty() }.getOrDefault("?")
+    /** باكدج الشاشة اللي قدامنا دلوقتي — للّوج ولمعرفة النافذة بدقة. */
+    fun currentPackage(): String {
+        val rootPkg = runCatching { rootInActiveWindow?.packageName?.toString().orEmpty() }.getOrDefault("")
+        if (rootPkg.isNotEmpty() && rootPkg != packageName) return rootPkg
+        return currentPkg.ifBlank { rootPkg.ifBlank { "?" } }
+    }
 
     /** قراءة الشاشة الحالية كقايمة عناصر. */
     fun dumpScreen(): List<UiElement> {

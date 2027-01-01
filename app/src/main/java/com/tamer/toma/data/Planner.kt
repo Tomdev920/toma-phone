@@ -265,9 +265,10 @@ object Planner {
     }
 
     private fun callOnce(model: Model, body: JSONObject, key: String): Outcome {
-        val url = "$BASE/models/${model.id}:generateContent?key=$key"
+        val url = "$BASE/models/${model.id}:generateContent"
         val req = Request.Builder()
             .url(url)
+            .addHeader("x-goog-api-key", key)
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         return try {
@@ -420,7 +421,11 @@ object Planner {
         }
         return try {
             TomaLog.line("MODELS", "list", "requesting model list")
-            val req = Request.Builder().url("$BASE/models?pageSize=200&key=$key").get().build()
+            val req = Request.Builder()
+                .url("$BASE/models?pageSize=200")
+                .addHeader("x-goog-api-key", key)
+                .get()
+                .build()
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
@@ -455,6 +460,7 @@ object Planner {
 
     /** فحص المفتاح لشاشة الإعدادات: رسالة عربية واحدة فيها الحقيقة كاملة. */
     fun checkKey(ctx: Context): String {
+        attach(ctx)
         val key = Prefs.geminiKey(ctx)
         if (key.isEmpty()) return "مفيش مفتاح محفوظ — اكتبه واضغط «حفظ المفتاح»"
         val models = listModels(key)
@@ -549,7 +555,8 @@ object Planner {
         """.trimIndent()
 
         val model = resolveModel(ctx, key)
-        val url = "$BASE/models/${model.id}:streamGenerateContent?alt=sse&key=$key"
+        modelLabel.value = model.display
+        val url = "$BASE/models/${model.id}:streamGenerateContent?alt=sse"
         val body = JSONObject()
             .put("contents", JSONArray().put(
                 JSONObject().put("role", "user")
@@ -564,6 +571,7 @@ object Planner {
                     .put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
             )
         val req = Request.Builder().url(url)
+            .addHeader("x-goog-api-key", key)
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
@@ -624,7 +632,7 @@ object Planner {
             if (err == null && code == 0) break
             if (attempt <= 2 && retriable && emitted == 0) {
                 TomaLog.line("STREAM", "retry", "code=$code | محاولة $attempt من 2 بعد 700ms")
-                Thread.sleep(700L)
+                kotlinx.coroutines.delay(700L)
                 continue
             }
             TomaLog.line("STREAM", "fail", "code=$code | ${err ?: ""}".take(120))
