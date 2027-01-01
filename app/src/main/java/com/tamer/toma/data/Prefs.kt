@@ -3,28 +3,29 @@ package com.tamer.toma.data
 import android.content.Context
 
 /**
- * إعدادات صغيرة: عنوان العقل، مفتاح العقل، ومفتاح جيميني.
- * الحاجة الوحيدة اللي بتتخزن هنا. مفيش تشفير في الشريحة دي —
- * لو حبينا نأمّنها بعدين نعملها زي tom-client بالـKeystore.
+ * الإعداد الوحيد اللي المستخدم بيدخّله: مفتاح Gemini.
+ * بيتخزن مشفّر بـAES-GCM من الـAndroid Keystore — مش نص صريح على القرص.
  */
 object Prefs {
     private const val FILE = "toma_phone"
-    private fun p(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private const val KEY_GEMINI = "gemini_key_enc"
 
-    fun brainUrl(ctx: Context): String = p(ctx).getString("brain_url", "").orEmpty().trim().trimEnd('/')
-    fun brainKey(ctx: Context): String = p(ctx).getString("brain_key", "").orEmpty().trim()
-    fun geminiKey(ctx: Context): String = p(ctx).getString("gemini_key", "").orEmpty().trim()
-    fun model(ctx: Context): String = p(ctx).getString("model", DEFAULT_MODEL).orEmpty().ifBlank { DEFAULT_MODEL }
-    fun bubbleOn(ctx: Context): Boolean = p(ctx).getBoolean("bubble", true)
+    fun p(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun save(ctx: Context, brainUrl: String, brainKey: String, geminiKey: String) {
-        p(ctx).edit()
-            .putString("brain_url", brainUrl.trim().trimEnd('/'))
-            .putString("brain_key", brainKey.trim())
-            .putString("gemini_key", geminiKey.trim())
-            .apply()
+    fun geminiKey(ctx: Context): String {
+        val stored = p(ctx).getString(KEY_GEMINI, "").orEmpty()
+        if (stored.isEmpty()) return ""
+        return SecretCipher.decrypt(stored).trim()
     }
 
+    fun setGeminiKey(ctx: Context, key: String) {
+        p(ctx).edit().putString(KEY_GEMINI, SecretCipher.encrypt(key.trim())).apply()
+    }
+
+    fun hasKey(ctx: Context): Boolean = geminiKey(ctx).isNotEmpty()
+
+    fun model(ctx: Context): String = DEFAULT_MODEL
+    fun bubbleOn(ctx: Context): Boolean = p(ctx).getBoolean("bubble", true)
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
 
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"

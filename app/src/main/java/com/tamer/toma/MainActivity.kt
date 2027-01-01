@@ -73,9 +73,8 @@ private fun HomeScreen() {
     val scope = rememberCoroutineScope()
     val tick by a11yTick
 
-    var brainUrl by remember { mutableStateOf(Prefs.brainUrl(ctx)) }
-    var brainKey by remember { mutableStateOf(Prefs.brainKey(ctx)) }
-    var geminiKey by remember { mutableStateOf(Prefs.geminiKey(ctx)) }
+    var geminiKey by remember { mutableStateOf("") }
+    var keySet by remember { mutableStateOf(Prefs.hasKey(ctx)) }
     var bubbleOn by remember { mutableStateOf(Prefs.bubbleOn(ctx)) }
     var command by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -103,11 +102,32 @@ private fun HomeScreen() {
         A11yCard()
         Spacer(Modifier.height(14.dp))
 
-        // ---- الإعدادات ----
-        SectionCard("الإعدادات") {
-            Field("عنوان العقل (Brain URL)", brainUrl, { brainUrl = it })
-            Field("مفتاح العقل", brainKey, { brainKey = it })
-            Field("مفتاح Gemini", geminiKey, { geminiKey = it })
+        // ---- المفتاح: أول حاجة وأهم حاجة ----
+        SectionCard(if (keySet) "المفتاح" else "حط مفتاح Gemini عشان نبدأ") {
+            OutlinedTextField(
+                value = geminiKey,
+                onValueChange = { geminiKey = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(if (keySet) "مفتاح جديد (لو عايز تغيّره)" else "Gemini API key") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    if (geminiKey.isBlank()) {
+                        lastResult = "اكتب المفتاح الأول"
+                    } else {
+                        Prefs.setGeminiKey(ctx, geminiKey)
+                        geminiKey = ""
+                        keySet = Prefs.hasKey(ctx)
+                        lastResult = "المفتاح اتحفظ مشفّر ✓"
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentDeep, contentColor = Color.White)
+            ) { Text(if (keySet) "تغيير المفتاح" else "حفظ المفتاح", fontWeight = FontWeight.Bold) }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("الفقاعة العايمة", color = Ink, modifier = Modifier.weight(1f))
@@ -124,16 +144,6 @@ private fun HomeScreen() {
                     }
                 )
             }
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = {
-                    Prefs.save(ctx, brainUrl, brainKey, geminiKey)
-                    lastResult = "اتحفظت الإعدادات ✓"
-                },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentDeep, contentColor = Color.White)
-            ) { Text("حفظ", fontWeight = FontWeight.Bold) }
         }
 
         Spacer(Modifier.height(14.dp))
