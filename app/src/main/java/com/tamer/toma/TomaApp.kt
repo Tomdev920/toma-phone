@@ -16,6 +16,8 @@ class TomaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // أول حاجة خالص: اللوج على القرص، وبعده معالج الكراش
+        TomaLog.init(this)
         installCrashHandler()
         // الفهرس من القرص فورًا، والتحديث في الخلفية
         com.tamer.toma.data.AppIndex.cached(this)

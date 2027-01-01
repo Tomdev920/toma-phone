@@ -239,7 +239,7 @@ object LiveSession {
     }
 
     private fun send(o: JSONObject): Boolean {
-        val ok = runCatching { ws?.send(o.toString()) }.getOrDefault(false)
+        val ok = runCatching { ws?.send(o.toString()) }.getOrNull() == true
         if (ok) lastActivity = SystemClock.elapsedRealtime()
         return ok
     }

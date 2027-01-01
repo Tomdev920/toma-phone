@@ -23,6 +23,49 @@ object TomaLog {
     private val lines = ArrayDeque<String>()
     private val lock = Any()
 
+    private const val FILE = "toma.log"
+    private const val MAX_BYTES = 512 * 1024L
+    private var logFile: java.io.File? = null
+    private var writer: java.io.BufferedWriter? = null
+
+    /** لازم تتنادى أول حاجة في Application.onCreate — من غيرها اللوج في الذاكرة بس. */
+    @Synchronized
+    fun init(ctx: Context) {
+        if (writer != null) return
+        runCatching {
+            val f = ctx.filesDir.resolve(FILE)
+            if (f.exists() && f.length() > MAX_BYTES) {
+                val old = ctx.filesDir.resolve("$FILE.1")
+                runCatching { old.delete() }
+                runCatching { f.renameTo(old) }
+            }
+            logFile = f
+            writer = f.bufferedWriter(Charsets.UTF_8, append = true)
+            TomaLog.line("LOG", "file", "open | size=${if (f.exists()) f.length() else 0}")
+        }.onFailure { android.util.Log.e(TAG, "log file open failed: ${it.message}") }
+    }
+
+    /** كتابة فورية على القرص — العملية تموت والسطر موجود. */
+    private fun persist(line: String) {
+        synchronized(lock) {
+            runCatching {
+                writer?.apply {
+                    write(line)
+                    newLine()
+                    flush()
+                }
+                val f = logFile
+                if (f != null && f.length() > MAX_BYTES) {
+                    runCatching { writer?.close() }
+                    val old = f.parentFile?.resolve("$FILE.1")
+                    runCatching { old?.delete() }
+                    runCatching { f.renameTo(old) }
+                    writer = f.bufferedWriter(Charsets.UTF_8, append = true)
+                }
+            }
+        }
+    }
+
     fun line(tag: String, detail: String, extra: String = "") {
         val text = buildString {
             append(stamp.get()?.format(Date()) ?: "")
@@ -35,6 +78,7 @@ object TomaLog {
             lines.addLast(text)
             while (lines.size > MAX_LINES) lines.removeFirst()
         }
+        persist(text)
     }
 
     /** كتلة كبيرة (زي البرومبت أو الرد) — بتتقسّم سطور قصيرة عشان تتحفظ كلها. */
@@ -46,14 +90,28 @@ object TomaLog {
     }
 
     fun dump(ctx: android.content.Context? = null): String {
-        val body = synchronized(lock) { lines.joinToString("\n") }
+        val fromFile = ctx?.let { c ->
+            runCatching {
+                val f = c.filesDir.resolve(FILE)
+                if (!f.exists()) "" else f.readLines().takeLast(400).joinToString("\n")
+            }.getOrDefault("")
+        }.orEmpty()
+        val body = if (fromFile.isNotBlank()) fromFile else synchronized(lock) { lines.joinToString("\n") }
         val crash = ctx?.let { CrashStore.read(it) }.orEmpty()
         return if (crash.isBlank()) body else "=== آخر كراش مسجّل ===\n$crash\n\n=== اللوج الحالي ===\n$body"
     }
 
     fun size(): Int = synchronized(lock) { lines.size }
 
-    fun clear() = synchronized(lock) { lines.clear() }
+    fun clear() = synchronized(lock) {
+        lines.clear()
+        runCatching {
+            writer?.close()
+            val f = logFile
+            if (f != null) f.writeText("")
+            writer = f?.bufferedWriter(Charsets.UTF_8, append = true)
+        }
+    }
 
     fun share(ctx: Context) {
         val text = dump(ctx).ifBlank { "(اللوج فاضي)" }
