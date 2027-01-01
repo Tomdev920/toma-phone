@@ -115,7 +115,8 @@ object AgentLoop {
             val planned = Planner.plan(
                 appCtx, request, appsText, screenText, history,
                 foreground = foreground,
-                recent = RecentCommands.render(appCtx)
+                recent = RecentCommands.render(appCtx),
+                inSession = com.tamer.toma.voice.VoiceLoop.isActive()
             )
             val plan = when (planned) {
                 is Planner.PlanResult.Err -> return@withContext Result(false, planned.message, step)

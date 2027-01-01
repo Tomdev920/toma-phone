@@ -117,7 +117,8 @@ object Planner {
         screen: String,
         history: List<String>,
         foreground: String = "",
-        recent: String = ""
+        recent: String = "",
+        inSession: Boolean = false
     ): PlanResult {
         val key = Prefs.geminiKey(ctx)
         if (key.isEmpty()) return PlanResult.Err("مفيش مفتاح Gemini محفوظ — اكتبه في الشاشة واضغط «حفظ المفتاح»")
@@ -127,8 +128,13 @@ object Planner {
         else "إنت دلوقتي جوه: $foreground"
         val recentBlock = if (recent.isBlank()) "(مفيش أوامر قبل كده)"
         else recent
+        val sessionBlock = if (inSession) {
+            "إنت في نفس المحادثة المستمرة — الطلب ده بيكمّل على اللي قبله، والشاشة اللي تحت هي اللي قدامه دلوقتي. متبدأش من الأول."
+        } else ""
         val prompt = """
             طلب تامر: $request
+
+            $sessionBlock
 
             $fgBlock
 
