@@ -98,6 +98,10 @@ object LiveSession {
     @Volatile private var framesSkipped = 0L
     @Volatile private var sendTextNext = true
     private var screenJob: Job? = null
+    @Volatile private var forceFrame = false
+    @Volatile private var lastSkipReason = ""
+    @Volatile private var encodedFor = 0
+    @Volatile private var encodedJpeg: ByteArray? = null
     @Volatile private var sentChunks = 0L
     @Volatile private var sentBytes = 0L
     @Volatile private var sendLoggedAt = 0L
@@ -155,6 +159,10 @@ object LiveSession {
         lastFrameAt = 0L
         framesSent = 0L
         framesSkipped = 0L
+        forceFrame = false
+        lastSkipReason = ""
+        encodedFor = 0
+        encodedJpeg = null
         sendTextNext = true
         sentChunks = 0L
         sentBytes = 0L
@@ -492,42 +500,81 @@ object LiveSession {
         screenJob?.cancel()
         screenJob = scope.launch {
             while (isActive && active.get()) {
-                delay(400)
-                if (!ready || toolBusy) continue
+                delay(200)
+                if (!ready || ws == null) continue
                 val svc = com.tamer.toma.access.TomaAccessibilityService.instance ?: continue
-                val pkg = runCatching { svc.currentPackage() }.getOrDefault("?")
-                val numbered = runCatching {
-                    com.tamer.toma.access.ScreenDump.render(svc.dumpScreen())
-                }.getOrDefault("")
-                val hash = (pkg + "|" + numbered).hashCode()
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastFrameAt < 1100) continue
-                if (hash == lastFrameHash) {
-                    framesSkipped += 1
+                // وقت تنفيذ أداة مفيش فريمات — الشاشة بتتغير تحت إيدينا
+                if (toolBusy) {
+                    if (lastSkipReason != "tool") {
+                        lastSkipReason = "tool"
+                        TomaLog.line("LIVE", "video-skip", "أداة شغالة")
+                    }
                     continue
                 }
-                var jpeg: ByteArray? = null
-                val latch = java.util.concurrent.CountDownLatch(1)
-                com.tamer.toma.access.BubbleController.hideBriefly {
-                    runCatching {
-                        val bmp = svc.takeScreenBitmap()
-                        if (bmp != null) {
-                            val w = 768
-                            val h = (bmp.height * w / bmp.width.coerceAtLeast(1)).coerceAtLeast(1)
-                            val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
-                            val bos = java.io.ByteArrayOutputStream()
-                            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, bos)
-                            jpeg = bos.toByteArray()
-                            runCatching { scaled.recycle() }
-                            runCatching { bmp.recycle() }
-                        }
-                    }.onFailure { TomaLog.line("LIVE", "video-fail", it.javaClass.simpleName) }
-                    latch.countDown()
+                // ولا لما مفيش مايك شغال ولا الموديل مشغول
+                if (micChunks == 0L && !speaking) continue
+                val pkg = runCatching { svc.currentPackage() }.getOrDefault("?")
+                val els = runCatching { svc.dumpScreen() }.getOrDefault(emptyList())
+                val numbered = runCatching { com.tamer.toma.access.ScreenDump.render(els) }.getOrDefault("")
+                // بصمة الشاشة: الباكدج + كل عنصر بلبه وقيمته وحدوده ومعرّفه وأعلامه
+                val fp = buildString {
+                    append(pkg).append('|')
+                    els.forEach { e ->
+                        append(e.label).append(',').append(e.text).append(',').append(e.hint)
+                        append(',').append(e.bounds).append(',').append(e.id)
+                        append(',').append(e.clickable).append(e.editable).append(e.scrollable)
+                        append(';')
+                    }
+                }.hashCode()
+                if (fp == lastFrameHash && !forceFrame) {
+                    framesSkipped += 1
+                    if (lastSkipReason != "fingerprint") {
+                        lastSkipReason = "fingerprint"
+                        TomaLog.line("LIVE", "video-skip", "نفس الشاشة | skipped=$framesSkipped")
+                    }
+                    continue
                 }
-                latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
-                val bytes = jpeg ?: continue
+                val now = SystemClock.elapsedRealtime()
+                if (!forceFrame && now - lastFrameAt < 1100) {
+                    // مش بنرمي التغيير: اللوب هيرجع بعد 200ms ويبعت آخر حالة (فريم تالي)
+                    if (lastSkipReason != "cooldown") {
+                        lastSkipReason = "cooldown"
+                        TomaLog.line("LIVE", "video-skip", "في فترة الانتظار — فريم تالي")
+                    }
+                    continue
+                }
+                forceFrame = false
+                lastSkipReason = ""
+                // نفس الشاشة بتتخزن مش بتتعاد (الترميز غالي)
+                var bytes = if (fp == encodedFor) encodedJpeg else null
+                if (bytes == null) {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    var fresh: ByteArray? = null
+                    com.tamer.toma.access.BubbleController.hideBriefly {
+                        runCatching {
+                            val bmp = svc.takeScreenBitmap()
+                            if (bmp != null) {
+                                val w = 768
+                                val h = (bmp.height * w / bmp.width.coerceAtLeast(1)).coerceAtLeast(1)
+                                val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
+                                val bos = java.io.ByteArrayOutputStream()
+                                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, bos)
+                                fresh = bos.toByteArray()
+                                runCatching { scaled.recycle() }
+                                runCatching { bmp.recycle() }
+                            }
+                        }.onFailure { TomaLog.line("LIVE", "video-fail", it.javaClass.simpleName) }
+                        latch.countDown()
+                    }
+                    latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    bytes = fresh
+                    if (bytes != null) {
+                        encodedJpeg = bytes
+                        encodedFor = fp
+                    }
+                }
+                val frame = bytes ?: continue
                 if (sendTextNext && numbered.isNotBlank()) {
-                    // قايمة العناصر المرقّمة مع أول فريم وبعد كل تنفيذ
                     send(
                         JSONObject().put(
                             "realtimeInput",
@@ -543,17 +590,17 @@ object LiveSession {
                             "video",
                             JSONObject()
                                 .put("mimeType", "image/jpeg")
-                                .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                                .put("data", Base64.encodeToString(frame, Base64.NO_WRAP))
                         )
                     )
                 )
                 if (ok) {
-                    lastFrameHash = hash
+                    lastFrameHash = fp
                     lastFrameAt = SystemClock.elapsedRealtime()
                     framesSent += 1
                     TomaLog.line(
                         "LIVE", "video",
-                        "n=$framesSent | bytes=${bytes.size} | skipped=$framesSkipped | pkg=$pkg"
+                        "n=$framesSent | bytes=${frame.size} | skipped=$framesSkipped | pkg=$pkg"
                     )
                 }
             }
@@ -883,6 +930,7 @@ object LiveSession {
                 val result = if (ctx == null) "مفيش سياق" else LiveSession.runBlockingLines(ctx, lines)
                 LiveSession.toolBusy = false
                 LiveSession.sendTextNext = true
+                LiveSession.forceFrame = true
                 val resp = JSONObject().put(
                     "toolResponse",
                     JSONObject().put(
