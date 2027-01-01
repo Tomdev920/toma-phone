@@ -17,7 +17,7 @@ object AppIndex {
     @Volatile
     private var cacheAt = 0L
 
-    private const val COMPACT_LIMIT = 120
+    private const val COMPACT_LIMIT = 40
 
     fun all(pm: PackageManager): List<App> {
         val now = System.currentTimeMillis()
@@ -39,7 +39,7 @@ object AppIndex {
         return unique
     }
 
-    /** القايمة المختصرة: اسم — باكدج، بحد أقصى ١٢٠ تطبيق. */
+    /** القايمة المختصرة: اسم — باكدج، بحد أقصى ٤٠ تطبيق (الطلب يبقى أخف). */
     fun renderCompact(apps: List<App>): String {
         if (apps.isEmpty()) return "(مفيش تطبيقات ظاهرة)"
         val head = apps.take(COMPACT_LIMIT).joinToString("\n") { "${it.label} — ${it.pkg}" }

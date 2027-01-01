@@ -66,6 +66,7 @@ object Planner {
     ): PlanResult {
         val key = Prefs.geminiKey(ctx)
         if (key.isEmpty()) return PlanResult.Err("مفيش مفتاح Gemini محفوظ — اكتبه في الشاشة واضغط «حفظ المفتاح»")
+
         val historyText = if (history.isEmpty()) "(لسه مفيش خطوات)" else history.joinToString("\n")
         val prompt = """
             طلب تامر: $request
@@ -115,8 +116,58 @@ object Planner {
                     .put("responseSchema", schema)
             )
 
-        val model = resolveModel(ctx, key)
-        TomaLog.block("REQ", "prompt | model=$model", prompt)
+        TomaLog.block("REQ", "prompt | chars=${prompt.length}", prompt, maxLines = 25)
+
+        val models = candidateModels(ctx, key)
+        if (models.isEmpty()) return PlanResult.Err("مفيش موديل متاح للمفتاح ده — دوس «افحص المفتاح»")
+
+        var lastMessage = ""
+        for (model in models) {
+            var attempt = 0
+            while (attempt < MAX_ATTEMPTS) {
+                attempt += 1
+                val outcome = callOnce(model, body, key)
+                when (outcome) {
+                    is Outcome.Ok -> {
+                        lastGoodModel = model
+                        TomaLog.line("PLAN", "ok", "model=$model | attempt=$attempt")
+                        return PlanResult.Ok(outcome.plan)
+                    }
+                    is Outcome.Retry -> {
+                        lastMessage = outcome.message
+                        TomaLog.line("PLAN", "retry", "model=$model | ${outcome.code} | attempt=$attempt | ${outcome.message.take(80)}")
+                        if (attempt < MAX_ATTEMPTS) {
+                            runCatching { Thread.sleep(BACKOFF_MS * attempt) }
+                        }
+                    }
+                    is Outcome.Fatal -> {
+                        // 400/401/403: مفيش فايدة من موديل تاني ولا محاولة تانية
+                        TomaLog.line("PLAN", "fatal", "model=$model | ${outcome.code} | ${outcome.message.take(100)}")
+                        return PlanResult.Err(outcome.message)
+                    }
+                }
+            }
+            TomaLog.line("PLAN", "model-skip", "model=$model مش متاح دلوقتي — بجرّب اللي بعده")
+        }
+        TomaLog.line("PLAN", "all-busy", models.joinToString(","))
+        return PlanResult.Err(
+            "الموديل مشغول دلوقتي (كل المحاولات رجعت مشغولة). جرّب تاني بعد لحظة." +
+                if (lastMessage.isNotBlank()) "\nآخر رد: ${lastMessage.take(120)}" else ""
+        )
+    }
+
+    private const val MAX_ATTEMPTS = 3
+    private const val BACKOFF_MS = 400L
+
+    @Volatile private var lastGoodModel: String = ""
+
+    private sealed class Outcome {
+        data class Ok(val plan: Plan) : Outcome()
+        data class Retry(val code: Int, val message: String) : Outcome()
+        data class Fatal(val code: Int, val message: String) : Outcome()
+    }
+
+    private fun callOnce(model: String, body: JSONObject, key: String): Outcome {
         val url = "$BASE/models/$model:generateContent?key=$key"
         val req = Request.Builder()
             .url(url)
@@ -125,22 +176,23 @@ object Planner {
         return try {
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                TomaLog.block("RESP", "http=${resp.code} | model=$model", raw, maxLines = 20)
+                TomaLog.block("RESP", "http=${resp.code} | model=$model", raw, maxLines = 12)
                 if (!resp.isSuccessful) {
                     val detail = apiError(raw, resp.code)
-                    TomaLog.line("PLAN", "http-${resp.code}", "$model | $detail")
-                    return PlanResult.Err("جيميني رد ${resp.code}: $detail")
+                    return when (resp.code) {
+                        429, 500, 502, 503, 504 -> Outcome.Retry(resp.code, detail)
+                        else -> Outcome.Fatal(resp.code, "جيميني رد ${resp.code}: $detail")
+                    }
                 }
                 val text = JSONObject(raw)
                     .optJSONArray("candidates")?.optJSONObject(0)
                     ?.optJSONObject("content")?.optJSONArray("parts")
                     ?.optJSONObject(0)?.optString("text").orEmpty()
                 if (text.isBlank()) {
-                    TomaLog.line("PLAN", "empty", "$model | ${raw.take(120)}")
-                    return PlanResult.Err("جيميني رد رد فاضي (${resp.code}) — غالبًا الرد اتقطع")
+                    return Outcome.Retry(resp.code, "رد فاضي من الموديل")
                 }
                 val o = JSONObject(text)
-                PlanResult.Ok(
+                Outcome.Ok(
                     Plan(
                         action = o.optString("action", "fail"),
                         index = o.optInt("index", -1),
@@ -153,8 +205,21 @@ object Planner {
         } catch (e: Exception) {
             val why = "${e.javaClass.simpleName}: ${e.message ?: ""}".take(140)
             TomaLog.line("PLAN", "error", "$model | $why")
-            PlanResult.Err("مش قادر أوصل لجيميني — $why")
+            // مشكلة شبكة: تستاهل محاولة تانية بنفس الموديل
+            Outcome.Retry(0, "مشكلة اتصال — $why")
         }
+    }
+
+    /** قايمة الموديلات اللي هنجربها بالترتيب: المفضل، وبعده flash من اللي المفتاح شايفه. */
+    private fun candidateModels(ctx: Context, key: String): List<String> {
+        val preferred = resolveModel(ctx, key)
+        val available = listModels(key)
+        val ordered = LinkedHashSet<String>()
+        if (preferred.isNotBlank()) ordered.add(preferred)
+        available.filter { it.contains("flash") && !it.contains("thinking") && !it.contains("image") }
+            .forEach { ordered.add(it) }
+        if (ordered.isEmpty()) available.take(2).forEach { ordered.add(it) }
+        return ordered.take(3).toList()
     }
 
     /** نص الخطأ من رد جوجل: الكود والحالة والرسالة. */
@@ -193,9 +258,14 @@ object Planner {
         return chosen
     }
 
-    /** أسماء الموديلات المتاحة للمفتاح ده (من غير بادئة models/). */
+    @Volatile private var cachedModels: List<String> = emptyList()
+    @Volatile private var modelsAt = 0L
+
+    /** أسماء الموديلات المتاحة للمفتاح ده (من غير بادئة models/). متكاشة ١٠ دقايق. */
     fun listModels(key: String): List<String> {
         if (key.isEmpty()) return emptyList()
+        val now = System.currentTimeMillis()
+        if (cachedModels.isNotEmpty() && now - modelsAt < 10 * 60_000L) return cachedModels
         return try {
             TomaLog.line("MODELS", "list", "requesting model list")
             val req = Request.Builder().url("$BASE/models?pageSize=200&key=$key").get().build()
@@ -216,6 +286,8 @@ object Planner {
                     out.add(m.optString("name").removePrefix("models/"))
                 }
                 TomaLog.line("PLAN", "models", "count=${out.size}")
+                cachedModels = out
+                modelsAt = System.currentTimeMillis()
                 out
             }
         } catch (e: Exception) {
