@@ -41,6 +41,38 @@ object Instant {
         Triple("telegram web", "https://web.telegram.org", "تيليجرام ويب")
     )
 
+    /** أوامر الجملة الكاملة: مطابقة الجملة كلها بس، عشان الطلب المتعدد ما يتخطفش. */
+    private val QUICK: Map<String, List<String>> = mapOf(
+        "stop" to listOf("stop", "stop it", "cancel", "never mind", "abort", "وقف", "اوقف", "الغي", "كنسل", "خلاص", "ستوب"),
+        "wait" to listOf("wait", "wait a sec", "hold on", "pause", "استني", "انتظر", "لحظه", "ثواني"),
+        "resume" to listOf("continue", "keep going", "go ahead", "كمل", "كملي", "استمر", "يلا كمل", "تابع"),
+        "quiet" to listOf("be quiet", "stop talking", "mute", "shut up", "اسكت", "صامت", "بدون صوت", "كتم الصوت", "كتم"),
+        "talk" to listOf("talk to me", "speak", "unmute", "احكي", "تحدث", "تكلم", "شغل الصوت"),
+        "home" to listOf("home", "go home", "home screen", "الرئيسيه", "الشاشه الرئيسيه", "ارجع للرئيسيه"),
+        "back" to listOf("back", "go back", "previous", "رجوع", "ارجع", "للخلف"),
+        "scrolldown" to listOf("scroll down", "page down", "down", "انزل", "انزل لتحت", "مرر لتحت", "لتحت"),
+        "scrollup" to listOf("scroll up", "page up", "up", "اطلع", "اطلع لفوق", "مرر لفوق", "لفوق"),
+        "closeapp" to listOf("close it", "close this app", "exit", "quit", "سكر التطبيق", "اغلق التطبيق", "اقفل التطبيق"),
+        "closeall" to listOf("close everything", "close all apps", "clear all", "سكر كل التطبيقات", "اغلق كل التطبيقات", "مسح الكل"),
+        "status" to listOf("status", "what are you doing", "where are you", "انت فين", "ماذا تفعل", "وين وصلت")
+    )
+
+    /** تطبيقات النظام بأوامر Intent مباشرة. */
+    private val TELEPORT = mapOf(
+        "الكاميرا" to Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+        "camera" to Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+        "المتصفح" to Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))
+            .addCategory(Intent.CATEGORY_BROWSABLE),
+        "الاله الحاسبه" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_CALCULATOR"),
+        "الحاسبه" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_CALCULATOR"),
+        "التقويم" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_CALENDAR"),
+        "جهات الاتصال" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_CONTACTS"),
+        "الايميل" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_EMAIL"),
+        "الملفات" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_FILES"),
+        "الصور" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_GALLERY"),
+        "الرسايل" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_MESSAGING")
+    )
+
     private val OPEN_VERBS = listOf("افتح", "شغل", "فتح", "افتحي", "شغلي", "open")
     private val CLOSE_VERBS = listOf("اقفل التطبيق", "اقفل", "close app")
 
@@ -76,6 +108,11 @@ object Instant {
     fun match(ctx: Context, raw: String): Hit? {
         val t = norm(raw)
         if (t.isBlank()) return null
+
+        // ١) أوامر الجملة الكاملة — صفر موديل، صفر شبكة
+        QUICK.entries.firstOrNull { (_, phrases) -> phrases.any { norm(it) == t } }?.let { (cmd, _) ->
+            return Hit(cmd, "", quickSay(cmd))
+        }
 
         // رجوع / الرئيسية / الأخيرة / اقفل التطبيق
         if (t == "رجوع" || t == "ارجع" || t == "back") return Hit("back", "", "رجعت")
@@ -135,6 +172,9 @@ object Instant {
         val target = t.removePrefix(norm(openWord)).trim()
         if (target.isEmpty()) return null
 
+        // تطبيقات النظام بـIntent مباشر
+        TELEPORT[target]?.let { return Hit("teleport", target, "فتحت $target") }
+
         // ١) تطبيق مثبّت
         val apps = runCatching { AppIndex.cached(ctx) }.getOrDefault(emptyList())
         val exact = apps.firstOrNull { norm(it.label) == target }
@@ -151,6 +191,21 @@ object Instant {
         if (site != null) return Hit("link", site.second, "فتحت ${site.third}")
 
         return null
+    }
+
+    private fun quickSay(cmd: String): String = when (cmd) {
+        "stop" -> "وقفت"
+        "wait" -> "مستنية"
+        "resume" -> "كملت"
+        "quiet" -> "سكتت"
+        "talk" -> "بتكلم"
+        "home" -> "روحت للرئيسية"
+        "back" -> "رجعت"
+        "scrolldown" -> "نزلت"
+        "scrollup" -> "طلعت"
+        "closeapp" -> "قفلت التطبيق"
+        "closeall" -> "قفلت الكل"
+        else -> "شغالة"
     }
 
     /** بينفّذ الأمر اللحظي ويرجّع جملة قصيرة، أو null لو مش قادر. */
@@ -219,6 +274,40 @@ object Instant {
                     )
                     true
                 }
+                "stop" -> {
+                    com.tamer.toma.voice.VoiceLoop.stop("أمر صوتي")
+                    true
+                }
+                "wait" -> {
+                    com.tamer.toma.voice.VoiceRunner.setListening(false)
+                    true
+                }
+                "resume", "talk" -> {
+                    com.tamer.toma.voice.VoiceRunner.setListening(true)
+                    true
+                }
+                "quiet" -> {
+                    com.tamer.toma.voice.VoiceController.stopSpeaking()
+                    true
+                }
+                "scrolldown", "scrollup" -> {
+                    val svc = com.tamer.toma.access.TomaAccessibilityService.instance
+                        ?: return@runCatching false
+                    svc.scroll(if (hit.verb == "scrolldown") "down" else "up")
+                }
+                "closeall" -> {
+                    val svc = com.tamer.toma.access.TomaAccessibilityService.instance
+                        ?: return@runCatching false
+                    svc.performGlobalAction(
+                        android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
+                    )
+                }
+                "status" -> true
+                "teleport" -> {
+                    val i = TELEPORT[hit.target] ?: return@runCatching false
+                    ctx.startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }
                 else -> false
             }
         }.getOrDefault(false)
@@ -229,7 +318,10 @@ object Instant {
 
     /** بيطابق وينفّذ في خطوة واحدة. بيرجّع الجملة لو اتنفّذ. */
     fun tryRun(ctx: Context, text: String): String? {
-        val hit = match(ctx, text) ?: return null
+        val hit = match(ctx, text) ?: run {
+            TomaLog.line("QUICK", "miss", text.take(60))
+            return null
+        }
         return fire(ctx, hit)
     }
 }
