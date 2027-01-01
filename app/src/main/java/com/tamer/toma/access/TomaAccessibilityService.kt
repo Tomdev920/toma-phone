@@ -47,8 +47,9 @@ class TomaAccessibilityService : AccessibilityService() {
             if (pkg.isNotEmpty() && pkg != packageName) {
                 lastForeignEventAt = System.currentTimeMillis()
                 // ختم تغيير المحتوى: عليه بنقرر نصور ولا لأ، قبل أي screenshot
-                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-                    event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                val type = event?.eventType ?: 0
+                if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                    type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 ) {
                     contentChangedAt = System.currentTimeMillis()
                 }
