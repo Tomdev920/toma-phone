@@ -73,7 +73,14 @@ class TomaVoiceService : Service() {
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build()
-            startForeground(ID, n)
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    ID, n,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(ID, n)
+            }
         }.onFailure { TomaLog.line("LOOP", "fgs-failed", "${it.message ?: ""}".take(120)) }
     }
 

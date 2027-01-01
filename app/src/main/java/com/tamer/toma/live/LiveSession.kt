@@ -477,6 +477,15 @@ object LiveSession {
         TomaLog.line("AEC", "off", "by-request")
         mic = opened
         micStartedAt = SystemClock.elapsedRealtime()
+        val bgRestricted = runCatching {
+            val amgr = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            amgr.isBackgroundRestricted
+        }.getOrDefault(false)
+        TomaLog.line(
+            "MIC", "fgs",
+            "type=microphone | recordingState=${runCatching { opened.recordingState }.getOrDefault(-1)} | " +
+                "backgroundAllowed=${!bgRestricted} | fgs=${com.tamer.toma.voice.TomaVoiceService.isRunning()}"
+        )
         TomaLog.line(
             "LIVE", "mic-start",
             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +

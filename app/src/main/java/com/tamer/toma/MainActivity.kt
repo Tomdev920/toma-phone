@@ -272,6 +272,35 @@ private fun HomeScreen() {
                 Spacer(Modifier.height(6.dp))
                 Text("سمعت: «$heard»", color = Soft, fontSize = 13.sp)
             }
+            Spacer(Modifier.height(8.dp))
+            // اختبار المايك: ٥ ثواني تتسجل في ملف يتسمع — يفرّق بين مايك ميت وجلسة ميتة
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        if (selfTestBusy) return@OutlinedButton
+                        selfTestBusy = true
+                        lastResult = "بسجّل ٥ ثواني…"
+                        Thread {
+                            val f = com.tamer.toma.voice.MicSelfTest.record(ctx)
+                            selfTestFile = f
+                            selfTestBusy = false
+                            lastResult = if (f == null) "الاختبار فشل — شوف اللوج"
+                            else "التسجيل جاهز: ${f.name}"
+                        }.start()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (selfTestBusy) "بسجّل…" else "اختبر المايك") }
+                selfTestFile?.let { f ->
+                    OutlinedButton(
+                        onClick = { com.tamer.toma.voice.MicSelfTest.play(ctx, f) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("اسمّعه") }
+                    OutlinedButton(
+                        onClick = { com.tamer.toma.voice.MicSelfTest.share(ctx, f) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("ابعته") }
+                }
+            }
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = command,
