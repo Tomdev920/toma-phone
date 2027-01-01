@@ -118,6 +118,8 @@ object LiveSession {
     @Volatile private var sessionOpenedAt = 0L
     @Volatile private var speechBlockedLogged = false
     @Volatile private var mediaMuted = false
+    /** الفحص مرة واحدة بس في عمر العملية. */
+    @Volatile private var probed = false
     private var savedMusicVolume = -1
     private var focusRequest: android.media.AudioFocusRequest? = null
     @Volatile private var speechEndedAt = 0L
@@ -157,6 +159,14 @@ object LiveSession {
     fun isActive(): Boolean = active.get()
 
     fun isReconnecting(): Boolean = reconnecting
+
+    /** كام مللي ثانية من غير صوت مسموع — للفقاعة. */
+    fun silentForMs(): Long {
+        if (!active.get() || !ready) return 0L
+        val base = if (lastAudibleAt > 0L) lastAudibleAt else sessionOpenedAt
+        if (base == 0L) return 0L
+        return System.currentTimeMillis() - base
+    }
 
     /** آخر مرة القمة كانت مسموعة — الفقاعة بتقول «مش سامعك» لو عدّى وقت. */
     @Volatile var lastAudibleAt = 0L
@@ -456,8 +466,13 @@ object LiveSession {
                 ns?.enabled == true
             } else false
         }.getOrDefault(false)
-        // فحص المستوى فورًا: مايك ساكت لازم يبان، مش يتخبّى ورا البوابة
+        // فحص المستوى: مرة واحدة في عمر العملية، وبيتسجل بس.
+        // السكوت مش دليل على مايك بايظ — اللي مش بيتكلم بيبان زي المايك الميت بالظبط.
+        // وممنوع نغيّر المصدر تلقائيًا: VOICE_COMMUNICATION مع AEC وNS هو اللي بيمنع
+        // إننا نسمع صوتنا، والتنازل عنه بيرجّع الصدى.
         runCatching {
+            if (probed) return@runCatching
+            probed = true
             val probe = ByteArray(FRAME_BYTES * 3)
             val read = opened.read(probe, 0, probe.size)
             var p0 = 0
@@ -470,20 +485,7 @@ object LiveSession {
             }
             TomaLog.line("MIC", "level", "peak=$p0 | source=$micSource")
             if (p0 < 50) {
-                TomaLog.line("MIC", "silent", "peak=$p0 | source=$micSource")
-                if (!switchedToMic && micSource != MediaRecorder.AudioSource.MIC) {
-                    switchedToMic = true
-                    micSource = MediaRecorder.AudioSource.MIC
-                    runCatching { opened.stop() }
-                    runCatching { opened.release() }
-                    mic = null
-                    TomaLog.line("MIC", "switch", "بحوّل لـMIC بعد سكوت")
-                    startMic(ctx)
-                    return
-                }
-                appCtx?.let {
-                    com.tamer.toma.access.BubbleController.showNotice(it, "المايك مش سامع — شوف الإذن")
-                }
+                TomaLog.line("MIC", "silent", "peak=$p0 | source=$micSource | المصدر زي ما هو")
             }
         }
         TomaLog.line(

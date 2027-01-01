@@ -67,7 +67,16 @@ object VoiceLoop {
     }
 
     /** الفقاعة بتنده هنا: لو شغالة تقفل، ولو مقفولة تفتح. */
+    private var lastToggleAt = 0L
+
+    /** دوسة على الفقاعة — بدبانس عشان دوسة سريعة وقت الفتح ما تقفلش الجلسة. */
     fun toggle(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastToggleAt < 1500L) {
+            TomaLog.line("LOOP", "toggle-ignored", "${now - lastToggleAt}ms من آخر دوسة")
+            return
+        }
+        lastToggleAt = now
         if (active) stop("دوسة على الفقاعة") else start(context)
     }
 }
