@@ -123,7 +123,7 @@ private fun HomeScreen() {
     var geminiKey by remember { mutableStateOf("") }
     var keySet by remember { mutableStateOf(Prefs.hasKey(ctx)) }
     var bubbleOn by remember { mutableStateOf(Prefs.bubbleOn(ctx)) }
-    var liveOn by remember { mutableStateOf(Prefs.live(ctx)) }
+
     var command by remember { mutableStateOf("") }
     var lastResult by remember { mutableStateOf("") }
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
@@ -229,18 +229,6 @@ private fun HomeScreen() {
                 shape = RoundedCornerShape(14.dp)
             ) { Text("افحص المفتاح", color = AccentDeep, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("وضع Live (صوت واحد)", color = Ink, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = liveOn,
-                    onCheckedChange = { on ->
-                        liveOn = on
-                        Prefs.setLive(ctx, on)
-                        if (on) lastResult = "وضع Live اتفعّل — دوس «اتكلم» مرة واحدة"
-                        else lastResult = "رجعت للوضع العادي"
-                    }
-                )
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("الفقاعة العايمة", color = Ink, modifier = Modifier.weight(1f))
                 Switch(

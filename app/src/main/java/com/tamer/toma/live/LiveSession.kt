@@ -784,9 +784,9 @@ object LiveSession {
         reconnecting = true
         scope.launch {
             var attempt = 0
-            while (attempt < 2 && active.get()) {
+            while (active.get()) {
                 attempt += 1
-                val wait = minOf(15_000L, 1000L shl (attempt - 1))
+                val wait = minOf(15_000L, 1000L shl ((attempt - 1).coerceAtMost(4)))
                 TomaLog.line("LIVE", "reconnect", "attempt=$attempt | wait=${wait}ms | $reason")
                 com.tamer.toma.data.Recover.hit("reconnect", wait, attempt)
                 delay(wait)
@@ -809,11 +809,6 @@ object LiveSession {
                 }
             }
             reconnecting = false
-            if (active.get()) {
-                TomaLog.line("LIVE", "reconnect-giveup", "محاولتين فشلت")
-                com.tamer.toma.data.Recover.hit("giveup", 0L, attempt)
-                com.tamer.toma.voice.VoiceLoop.fallbackToNormal("الاتصال وقع")
-            }
         }
     }
 
