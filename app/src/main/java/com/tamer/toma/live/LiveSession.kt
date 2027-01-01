@@ -71,6 +71,12 @@ object LiveSession {
     @Volatile private var ready = false
     @Volatile private var firstFrameLogged = false
     @Volatile private var setupSent = false
+    @Volatile private var micChunks = 0L
+    @Volatile private var micBytes = 0L
+    @Volatile private var micLoggedAt = 0L
+    @Volatile private var playBytes = 0L
+    @Volatile private var frames = 0L
+    @Volatile private var firstChunkLogged = false
 
     fun isActive(): Boolean = active.get()
 
@@ -102,7 +108,12 @@ object LiveSession {
         ws = http.newWebSocket(req, Listener(model))
         startMic(app)
         startGuard(app)
-        TomaLog.line("LIVE", "start", "model=$model | resume=${resumeHandle.isNotEmpty()}")
+        val micOk = runCatching {
+            app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        TomaLog.line("LIVE", "start", "model=$model | micPerm=$micOk | resume=${resumeHandle.isNotEmpty()}")
+        if (!micOk) TomaLog.line("LIVE", "mic-denied", "إذن المايك مش متفعّل — الصوت الطالع هيبقى ساكت")
         return null
     }
 
@@ -177,6 +188,21 @@ object LiveSession {
                 }
                 val n = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
                 if (n > 0) {
+                    micChunks += 1
+                    micBytes += n.toLong()
+                    val now = SystemClock.elapsedRealtime()
+                    if (micLoggedAt == 0L) micLoggedAt = now
+                    if (!firstChunkLogged) {
+                        firstChunkLogged = true
+                        TomaLog.line("LIVE", "mic-first", "bytes=$n | rate=$MIC_RATE | fmt=PCM16")
+                    }
+                    if (now - micLoggedAt >= 1000) {
+                        TomaLog.line(
+                            "LIVE", "mic",
+                            "chunks=$micChunks | bytes=$micBytes | ${now - micLoggedAt}ms"
+                        )
+                        micLoggedAt = now
+                    }
                     val data = Base64.encodeToString(buf.copyOf(n), Base64.NO_WRAP)
                     send(
                         JSONObject().put(
@@ -225,6 +251,7 @@ object LiveSession {
         }.getOrNull() ?: return null
         runCatching { t.play() }
         out = t
+        TomaLog.line("LIVE", "play", "created | rate=$OUT_RATE | channels=1 | buf=${t.bufferSizeInBytes}")
         return t
     }
 
@@ -235,7 +262,11 @@ object LiveSession {
             TomaLog.line("LIVE", "first-audio", "${firstAudioAt}ms من فتح الجلسة")
         }
         VoiceRunner.setPhase("speak")
-        runCatching { t.write(pcm, 0, pcm.size) }
+        val wrote = runCatching { t.write(pcm, 0, pcm.size) }.getOrDefault(-1)
+        playBytes += pcm.size
+        if (playBytes <= pcm.size * 3L) {
+            TomaLog.line("LIVE", "play", "bytes=$wrote | total=$playBytes | rate=$OUT_RATE | channels=1")
+        }
         lastActivity = SystemClock.elapsedRealtime()
     }
 
@@ -383,6 +414,19 @@ object LiveSession {
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             LiveSession.lastActivity = SystemClock.elapsedRealtime()
+            frames += 1
+            val kind = when {
+                o.has("setupComplete") -> "setupComplete"
+                o.has("toolCall") -> "toolCall"
+                o.has("sessionResumptionUpdate") -> "sessionResumptionUpdate"
+                o.has("goAway") -> "goAway"
+                o.optJSONObject("serverContent")?.optBoolean("interrupted") == true -> "interrupted"
+                o.optJSONObject("serverContent")?.optBoolean("turnComplete") == true -> "turnComplete"
+                o.optJSONObject("serverContent")?.optJSONObject("modelTurn") != null -> "modelTurn"
+                o.optJSONObject("serverContent") != null -> "serverContent"
+                else -> "other:${o.keys().asSequence().toList()}"
+            }
+            TomaLog.line("LIVE", "frame", "#$frames | $kind | ${text.length}B")
             if (!firstFrameLogged) {
                 firstFrameLogged = true
                 TomaLog.line("LIVE", "first-frame", text.take(320))
@@ -409,7 +453,10 @@ object LiveSession {
                     val b64 = inline.optString("data")
                     if (b64.isNotEmpty()) {
                         val pcm = runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
-                        if (pcm != null) LiveSession.play(pcm)
+                        if (pcm != null) {
+                            TomaLog.line("LIVE", "audio-in", "bytes=${pcm.size} | ${inline.optString("mimeType")}")
+                            LiveSession.play(pcm)
+                        }
                     }
                 }
             }
