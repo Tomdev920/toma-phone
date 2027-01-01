@@ -396,6 +396,14 @@ object Planner {
         }.onFailure { TomaLog.line("MODELS", "cache-fail", "${it.message ?: ""}") }
     }
 
+    /** من الذاكرة أو القرص بس — مفيش شبكة، فمينفعش تتنادى من الـmain thread. */
+    fun cachedModels(): List<Model> {
+        cachedModels.takeIf { it.isNotEmpty() }?.let { return it }
+        val (disk, _) = readModelsDisk()
+        if (disk.isNotEmpty()) cachedModels = disk
+        return disk
+    }
+
     fun listModels(key: String): List<Model> {
         if (key.isEmpty()) return emptyList()
         val now = System.currentTimeMillis()

@@ -70,6 +70,7 @@ object LiveSession {
     /** مش بنبعت صوت غير بعد setupComplete */
     @Volatile private var ready = false
     @Volatile private var firstFrameLogged = false
+    @Volatile private var setupSent = false
 
     fun isActive(): Boolean = active.get()
 
@@ -91,6 +92,7 @@ object LiveSession {
         openAt = 0L
         ready = false
         firstFrameLogged = false
+        setupSent = false
         Prefs.setLive(app, true)
         VoiceRunner.setListening(true)
         VoiceRunner.setPhase("think")
@@ -126,7 +128,8 @@ object LiveSession {
 
     /** موديل Live المتاح للمفتاح، أو null. */
     private fun liveModel(ctx: Context, key: String): String? {
-        val models = com.tamer.toma.data.Planner.listModels(key)
+        // كاش بس: طلب القايمة من الشبكة على الـmain thread بيرمي NetworkOnMainThreadException
+        val models = com.tamer.toma.data.Planner.cachedModels()
         // الموديل الصح هو اللي بيعلن bidiGenerateContent — مش أي اسم فيه live
         val hit = models.firstOrNull { it.bidi }
         TomaLog.line(
@@ -136,7 +139,9 @@ object LiveSession {
         if (hit != null) return hit.id
         // القايمة نفسها مش راجعة → بنجرب الافتراضي المعروف
         if (models.isEmpty()) {
-            TomaLog.line("LIVE", "model", "القايمة مش راجعة — بجرب $DEFAULT_MODEL")
+            TomaLog.line("LIVE", "model", "مفيش كاش للموديلات — بجرب $DEFAULT_MODEL")
+            // تحديث الكاش في الخلفية للأمر الجاي
+            Thread { runCatching { com.tamer.toma.data.Planner.listModels(key) } }.start()
             return DEFAULT_MODEL
         }
         return null
@@ -262,6 +267,11 @@ object LiveSession {
     }
 
     private fun send(o: JSONObject): Boolean {
+        // مفيش أي فريم قبل الـsetup — السيرفر بيرفض ده بـ1007
+        if (!setupSent) {
+            TomaLog.line("LIVE", "blocked", "محاولة إرسال قبل setup — اتجاهلت")
+            return false
+        }
         val ok = runCatching { ws?.send(o.toString()) }.getOrNull() == true
         if (ok) lastActivity = SystemClock.elapsedRealtime()
         return ok
@@ -321,8 +331,11 @@ object LiveSession {
                     .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
                     .put("sessionResumption", JSONObject())
             )
-            webSocket.send(setup.toString())
-            TomaLog.line("LIVE", "setup", "sent")
+            val frame = setup.toString()
+            TomaLog.line("LIVE", "setup-frame", frame.take(400))
+            val sent = webSocket.send(frame)
+            LiveSession.setupSent = sent
+            TomaLog.line("LIVE", "setup", "sent=$sent | bytes=${frame.length} | keys=${setup.keys().asSequence().toList()}")
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
