@@ -28,5 +28,10 @@ object Prefs {
     fun bubbleOn(ctx: Context): Boolean = p(ctx).getBoolean("bubble", true)
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
 
+    fun bubbleX(ctx: Context): Int = p(ctx).getInt("bubble_x", -1)
+    fun bubbleY(ctx: Context): Int = p(ctx).getInt("bubble_y", -1)
+    fun setBubblePos(ctx: Context, x: Int, y: Int) =
+        p(ctx).edit().putInt("bubble_x", x).putInt("bubble_y", y).apply()
+
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 }

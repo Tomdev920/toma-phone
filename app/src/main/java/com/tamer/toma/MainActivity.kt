@@ -31,6 +31,7 @@ import com.tamer.toma.data.CommandLog
 import com.tamer.toma.data.Planner
 import com.tamer.toma.data.TomaLog
 import com.tamer.toma.voice.VoiceController
+import com.tamer.toma.voice.VoiceRunner
 import com.tamer.toma.data.Prefs
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,7 +53,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent.getBooleanExtra("listen", false)) listenRequest.value = listenRequest.value + 1
         setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -62,12 +62,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        if (intent.getBooleanExtra("listen", false)) listenRequest.value = listenRequest.value + 1
     }
 
     override fun onDestroy() {
@@ -83,8 +77,6 @@ class MainActivity : ComponentActivity() {
 }
 
 private val a11yTick = mutableStateOf(0)
-private val listenRequest = mutableStateOf(0)
-private val startListenRef = mutableStateOf<(() -> Unit)?>(null)
 
 @Composable
 private fun HomeScreen() {
@@ -96,63 +88,25 @@ private fun HomeScreen() {
     var keySet by remember { mutableStateOf(Prefs.hasKey(ctx)) }
     var bubbleOn by remember { mutableStateOf(Prefs.bubbleOn(ctx)) }
     var command by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
     var lastResult by remember { mutableStateOf("") }
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
-    var listening by remember { mutableStateOf(false) }
-    var heard by remember { mutableStateOf("") }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
 
     val a11yOn = remember(tick) { TomaAccessibilityService.isConnected() }
-    val listenTick by listenRequest
+    val vstate = VoiceRunner.state.value
+    val busy = vstate.busy
+    val listening = vstate.listening
+    val heard = vstate.heard
 
     val micPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startListenRef.value?.invoke()
+        if (granted) VoiceRunner.toggleListening(ctx)
         else lastResult = "لازم إذن المايك عشان تكلّمني"
     }
 
-    var cmdSeq by remember { mutableStateOf(0) }
-    var runJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-    fun runCommand(text: String) {
-        if (text.isBlank()) return
-        // أي أمر جديد بيلغي اللي شغال، وأي نتيجة توصل بعد كده بتترمي كـstale
-        cmdSeq += 1
-        val mySeq = cmdSeq
-        runJob?.cancel()
-        busy = true
-        lastResult = ""
-        TomaLog.line("CMD", "start", "#$mySeq | ${text.take(60)}")
-        runJob = scope.launch {
-            val res = AgentLoop.run(ctx, text)
-            if (mySeq != cmdSeq) {
-                TomaLog.line("CMD", "stale", "#$mySeq اتجاهل — فيه أمر أحدث (#$cmdSeq) | ${res.say.take(50)}")
-                return@launch
-            }
-            lastResult = res.say
-            commands = CommandLog.add(ctx, text, res.say, res.ok)
-            VoiceController.speak(res.say)
-            busy = false
-        }
-    }
-
     fun startListen() {
-        if (listening) {
-            VoiceController.stopListening()
-            listening = false
-            return
-        }
-        if (!TomaAccessibilityService.isConnected()) {
-            lastResult = "خدمة الوصول مقفولة — فعّلها الأول"
-            return
-        }
-        if (!Prefs.hasKey(ctx)) {
-            lastResult = "مفيش مفتاح Gemini — اكتبه فوق"
-            return
-        }
         if (androidx.core.content.ContextCompat.checkSelfPermission(
                 ctx, android.Manifest.permission.RECORD_AUDIO
             ) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -160,29 +114,12 @@ private fun HomeScreen() {
             micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
             return
         }
-        heard = ""
-        listening = true
-        VoiceController.ensureInit(ctx)
-        VoiceController.startListening(
-            ctx,
-            onPartial = { heard = it },
-            onFinal = { text ->
-                listening = false
-                heard = text
-                command = text
-                runCommand(text)
-            },
-            onError = { why ->
-                listening = false
-                lastResult = why
-                VoiceController.speak(why)
-            }
-        )
+        VoiceRunner.toggleListening(ctx)
     }
-    startListenRef.value = { startListen() }
 
-    androidx.compose.runtime.LaunchedEffect(listenTick) {
-        if (listenTick > 0) startListen()
+    // نتيجة الأمر بتتحدّث من المسار الواحد
+    androidx.compose.runtime.LaunchedEffect(vstate.lastSay) {
+        if (vstate.lastSay.isNotBlank()) lastResult = vstate.lastSay
     }
 
     Column(
@@ -319,7 +256,8 @@ private fun HomeScreen() {
                         lastResult = "خدمة الوصول مقفولة — دوس «فعّل خدمة تومة» فوق وفعّلها من إعدادات أندرويد"
                         return@Button
                     }
-                    runCommand(command.trim())
+                    VoiceRunner.run(ctx, command.trim())
+                    command = ""
                 },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().height(54.dp),

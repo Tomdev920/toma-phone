@@ -1,0 +1,94 @@
+package com.tamer.toma.voice
+
+import android.content.Context
+import androidx.compose.runtime.mutableStateOf
+import com.tamer.toma.access.AgentLoop
+import com.tamer.toma.access.TomaAccessibilityService
+import com.tamer.toma.data.CommandLog
+import com.tamer.toma.data.Prefs
+import com.tamer.toma.data.TomaLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * المسار الواحد للأوامر: صوت أو كتابة، من الفقاعة أو من الشاشة.
+ * أمر جديد بيلغي اللي شغال، وأي نتيجة توصل بعد كده بتترمي كـstale.
+ */
+object VoiceRunner {
+
+    data class State(
+        val listening: Boolean = false,
+        val busy: Boolean = false,
+        val heard: String = "",
+        val lastSay: String = ""
+    )
+
+    val state = mutableStateOf(State())
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var runJob: Job? = null
+    private var seq = 0
+
+    fun toggleListening(ctx: Context) {
+        if (state.value.listening) {
+            stopListening()
+            return
+        }
+        if (!TomaAccessibilityService.isConnected()) {
+            say(ctx, "خدمة الوصول مقفولة — فعّلها من إعدادات أندرويد")
+            return
+        }
+        if (!Prefs.hasKey(ctx)) {
+            say(ctx, "مفيش مفتاح Gemini — افتح التطبيق وحطّه")
+            return
+        }
+        state.value = state.value.copy(listening = true, heard = "")
+        VoiceController.ensureInit(ctx)
+        VoiceController.startListening(
+            ctx,
+            onPartial = { state.value = state.value.copy(heard = it) },
+            onFinal = { text ->
+                state.value = state.value.copy(listening = false, heard = text)
+                run(ctx, text)
+            },
+            onError = { why ->
+                state.value = state.value.copy(listening = false)
+                say(ctx, why)
+            }
+        )
+    }
+
+    fun stopListening() {
+        VoiceController.stopListening()
+        state.value = state.value.copy(listening = false)
+    }
+
+    /** نفس المسار للكتابة: بيبدأ أمر جديد ويلغي القديم. */
+    fun run(ctx: Context, text: String) {
+        if (text.isBlank()) return
+        seq += 1
+        val mySeq = seq
+        runJob?.cancel()
+        state.value = state.value.copy(busy = true, lastSay = "")
+        TomaLog.line("CMD", "start", "#$mySeq | ${text.take(60)}")
+        runJob = scope.launch {
+            val res = AgentLoop.run(ctx, text)
+            if (mySeq != seq) {
+                TomaLog.line("CMD", "stale", "#$mySeq اتجاهل — فيه أمر أحدث (#$seq) | ${res.say.take(50)}")
+                return@launch
+            }
+            state.value = state.value.copy(busy = false, lastSay = res.say)
+            CommandLog.add(ctx, text, res.say, res.ok)
+            VoiceController.speak(res.say)
+        }
+    }
+
+    private fun say(ctx: Context, text: String) {
+        TomaLog.line("CMD", "refused", text.take(80))
+        state.value = state.value.copy(listening = false, busy = false, lastSay = text)
+        VoiceController.speak(text)
+    }
+}
