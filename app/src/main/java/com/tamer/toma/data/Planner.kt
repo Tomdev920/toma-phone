@@ -30,7 +30,17 @@ object Planner {
         val pkg: String,
         val direction: String,
         val say: String,
-        val text: String = ""
+        val text: String = "",
+        val number: String = "",
+        val contact: String = "",
+        val target: String = "",
+        val title: String = "",
+        val url: String = "",
+        val hour: Int = -1,
+        val minute: Int = -1,
+        val seconds: Int = 0,
+        val label: String = "",
+        val mediaAction: String = ""
     )
 
     /** نجاح أو فشل بسبب مكتوب — مفيش صندوق أسود. */
@@ -67,6 +77,19 @@ object Planner {
         - back: ترجع لورا.
         - done: الشغل خلص.
         - fail: مش لاقي اللي هو عايزه.
+
+        أكشنات مباشرة — بتتنفّذ من غير ما تلمس الشاشة، استخدمها الأول لو الطلب ينفع بيها:
+        - set_alarm: منبه. حط الساعة في hour (0-23) والدقيقة في minute، والاسم في label.
+        - set_timer: مؤقت. حط الثواني في seconds (أو الدقايق في minute).
+        - reminder: تذكير. حط النص في title، والساعة في hour/minute لو معروفين.
+        - call: مكالمة. حط الرقم في number، أو اسم الشخص في contact.
+        - send_sms: رسالة. الرقم في number (أو الاسم في contact) والنص في text.
+        - open_url: يفتح لينك. حط اللينك في url.
+        - media: تشغيل/إيقاف/تالي/سابق للميديا. حط media = "play" أو "pause" أو "next" أو "previous".
+        - toggle: wifi أو bluetooth أو brightness أو torch. حط الاسم في target.
+        - notify: إشعار. حط العنوان في title والنص في text.
+
+        لو الطلب محتاج تشوف شاشة أو تدوس جوّه تطبيق، سيبك من المباشر واستخدم الأكشنات العادية.
 
         قواعد:
         - اختار رقم عنصر من قايمة الشاشة بس، وباكدج من قايمة التطبيقات بس.
@@ -108,12 +131,25 @@ object Planner {
                 "properties",
                 JSONObject()
                     .put("action", JSONObject().put("type", "STRING")
-                        .put("enum", JSONArray(listOf("open_app", "tap", "scroll", "back", "type", "enter", "list_apps", "done", "fail"))))
+                        .put("enum", JSONArray(listOf(
+                            "open_app", "tap", "scroll", "back", "type", "enter", "list_apps", "done", "fail",
+                            "set_alarm", "set_timer", "reminder", "call", "send_sms", "open_url", "media", "toggle", "notify"
+                        ))))
                     .put("index", JSONObject().put("type", "INTEGER"))
                     .put("text", JSONObject().put("type", "STRING"))
                     .put("package", JSONObject().put("type", "STRING"))
                     .put("direction", JSONObject().put("type", "STRING"))
                     .put("say", JSONObject().put("type", "STRING"))
+                    .put("number", JSONObject().put("type", "STRING"))
+                    .put("contact", JSONObject().put("type", "STRING"))
+                    .put("target", JSONObject().put("type", "STRING"))
+                    .put("title", JSONObject().put("type", "STRING"))
+                    .put("url", JSONObject().put("type", "STRING"))
+                    .put("hour", JSONObject().put("type", "INTEGER"))
+                    .put("minute", JSONObject().put("type", "INTEGER"))
+                    .put("seconds", JSONObject().put("type", "INTEGER"))
+                    .put("label", JSONObject().put("type", "STRING"))
+                    .put("media", JSONObject().put("type", "STRING"))
             )
             .put("required", JSONArray(listOf("action", "say")))
 
@@ -210,7 +246,17 @@ object Planner {
                         pkg = o.optString("package", "").ifEmpty { o.optString("app", "") },
                         direction = o.optString("direction", "down"),
                         say = o.optString("say", ""),
-                        text = o.optString("text", "")
+                        text = o.optString("text", ""),
+                        number = o.optString("number", ""),
+                        contact = o.optString("contact", ""),
+                        target = o.optString("target", ""),
+                        title = o.optString("title", ""),
+                        url = o.optString("url", ""),
+                        hour = o.optInt("hour", -1),
+                        minute = o.optInt("minute", -1),
+                        seconds = o.optInt("seconds", 0),
+                        label = o.optString("label", ""),
+                        mediaAction = o.optString("media", "")
                     )
                 )
             }

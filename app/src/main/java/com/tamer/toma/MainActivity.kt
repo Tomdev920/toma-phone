@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handlePermIntent(intent)
         setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -62,6 +63,37 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handlePermIntent(intent)
+    }
+
+    /** طلب إذن جاي من أكشن مباشر: بنطلبه هنا لأن أندرويد مايفتحش طلب إذن من خدمة. */
+    private fun handlePermIntent(i: Intent?) {
+        val perm = i?.getStringExtra("perm") ?: return
+        i.removeExtra("perm")
+        if (android.os.Build.VERSION.SDK_INT < 23) return
+        if (checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            TomaLog.line("PERM", "already", perm)
+            return
+        }
+        TomaLog.line("PERM", "request", perm)
+        runCatching { requestPermissions(arrayOf(perm), 71) }
+            .onFailure { TomaLog.line("PERM", "request-failed", "${it.message ?: ""}") }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 71) return
+        val p = permissions.firstOrNull() ?: return
+        val ok = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+        TomaLog.line("PERM", if (ok) "granted" else "denied", p)
     }
 
     override fun onDestroy() {

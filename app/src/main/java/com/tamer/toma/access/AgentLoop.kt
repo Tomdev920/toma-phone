@@ -2,6 +2,7 @@ package com.tamer.toma.access
 
 import android.content.Context
 import com.tamer.toma.data.AppIndex
+import com.tamer.toma.data.DirectActions
 import com.tamer.toma.data.Planner
 import com.tamer.toma.data.TomaLog
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,9 @@ import kotlinx.coroutines.withContext
 /**
  * الحلقة: نقرا الشاشة → الموديل يختار → ننفّذ → نقرا تاني → لحد ما يخلص أو نقف.
  * الموديل هو اللي بيقرر، إحنا بننفّذ بس، وسقف الخطوات صغير عن قصد.
+ *
+ * فيه طريقين: مباشر (إنتنت/API من غير ما نلمس الشاشة) وشاشة (زي الأول).
+ * الموديل هو اللي بيختار، وكل أمر بيتسجل أخد أنهي طريق.
  */
 object AgentLoop {
     data class Result(val ok: Boolean, val say: String, val steps: Int)
@@ -20,16 +24,16 @@ object AgentLoop {
     private const val MAX_STEPS = 5
     /** لو شجرة الـaccessibility فيها أقل من كده عناصر مفيدة، بنشغّل OCR. */
     private const val OCR_TRIGGER_MIN = 12
+    private const val SETTLE_MS = 400L
 
     /** بصمة بسيطة للشاشة: الباكدج + نصوص العناصر + حدودها. بتتغيّر لما الشاشة تتحرك فعلًا. */
-    private fun signature(svc: TomaAccessibilityService, elements: List<UiElement>): String {
-        val sb = StringBuilder(svc.currentPackage())
+    private fun signature(pkg: String, elements: List<UiElement>): String {
+        val sb = StringBuilder(pkg)
         for (e in elements.take(40)) {
             sb.append('|').append(e.label.take(30)).append('@').append(e.bounds.top).append(',').append(e.bounds.left)
         }
         return sb.toString()
     }
-    private const val SETTLE_MS = 400L
 
     /**
      * بنستنى لحد ما الشاشة تبقى مقروءة (وعناصرها مش فاضية).
@@ -55,35 +59,35 @@ object AgentLoop {
 
     suspend fun run(ctx: Context, request: String): Result = withContext(Dispatchers.Default) {
         val appCtx = ctx.applicationContext
-        val svc = TomaAccessibilityService.instance
-        if (svc == null) {
-            TomaLog.line("A11Y", "off", "خدمة الوصول مقفولة — الأمر مش هيتنفذ")
-            return@withContext Result(false, "خدمة الوصول مش شغالة — فعّلها من إعدادات أندرويد الأول", 0)
-        }
-        TomaLog.line("A11Y", "on", "foreground=${svc.currentPackage()}")
         val history = ArrayList<String>()
         var lastSay = ""
         val apps = AppIndex.all(ctx.packageManager)
         // القايمة بتتبعت في أول خطوة بس، أو لما الموديل يطلبها. بعد كده وزنها مش نافع.
         var appsMode = "first"
         var noChangeStreak = 0
+
+        val startSvc = TomaAccessibilityService.instance
+        if (startSvc == null) {
+            // ممكن الطلب يتحل بالطريق المباشر من غير خدمة الوصول — بنسأل الموديل الأول
+            TomaLog.line("A11Y", "off", "الخدمة مقفولة — هنجرب الطريق المباشر الأول")
+        } else {
+            TomaLog.line("A11Y", "on", "foreground=${startSvc.currentPackage()}")
+        }
+
         for (step in 1..MAX_STEPS) {
-            // أمر جديد بييجي → الأمر القديم بيتلغي ومش بنكمّل خطواته
-            if (TomaAccessibilityService.instance == null) {
-                TomaLog.line("A11Y", "gone", "الخدمة اتقفلت في نص الأمر")
-                return@withContext Result(false, "خدمة الوصول اتقفلت في نص الأمر", step)
-            }
+            val svc = TomaAccessibilityService.instance
             if (!currentCoroutineContext().isActive) {
                 TomaLog.line("CMD", "cancelled", "الأمر اتلغى عند الخطوة $step")
                 return@withContext Result(false, "اتلغى", step)
             }
-            var elements = svc.dumpScreen()
+            var elements = svc?.dumpScreen() ?: emptyList()
+            val pkg = svc?.currentPackage() ?: "-"
             val richEnough = elements.count { it.text.length > 1 || it.desc.length > 1 } >= OCR_TRIGGER_MIN
             TomaLog.line(
                 "SCREEN", "dump",
-                "step=$step | a11y=${elements.size} | pkg=${svc.currentPackage()} | ocr=${!richEnough}"
+                "step=$step | a11y=${elements.size} | pkg=$pkg | ocr=${!richEnough}"
             )
-            if (!richEnough) {
+            if (svc != null && !richEnough) {
                 // الشجرة فقيرة (يوتيوب مثلاً): بنضيف اللي OCR شافه بنفس الأرقام
                 val ocrElements = ScreenOcr.capture(svc)
                 if (ocrElements.isNotEmpty()) {
@@ -95,21 +99,36 @@ object AgentLoop {
                     elements = merged
                 }
             }
-            svc.setElements(elements)
+            if (svc != null) svc.setElements(elements)
             TomaLog.block("SCREEN", "elements", ScreenDump.render(elements), maxLines = 25)
             val appsText = when (appsMode) {
                 "full" -> AppIndex.renderFull(apps)
                 "first" -> AppIndex.renderCompact(apps)
                 else -> "(القايمة مش مبعوتة دلوقتي — لو محتاجها نادي list_apps)"
             }
-            val planned = Planner.plan(appCtx, request, appsText, ScreenDump.render(elements), history)
+            val screenText = if (svc == null) "(خدمة الوصول مقفولة — الشاشة مش متاحة؛ الطريق المباشر شغال)"
+            else ScreenDump.render(elements)
+            val planned = Planner.plan(appCtx, request, appsText, screenText, history)
             val plan = when (planned) {
                 is Planner.PlanResult.Err -> return@withContext Result(false, planned.message, step)
                 is Planner.PlanResult.Ok -> planned.plan
             }
             lastSay = plan.say
             TomaLog.line("PLAN", plan.action, "index=${plan.index} | pkg=${plan.pkg} | ${plan.say.take(60)}")
-            val beforeSig = signature(svc, elements)
+
+            // طريق مباشر: بيتنفّذ من غير شاشة وبيرجّع نتيجته على طول
+            if (DirectActions.isDirect(plan.action)) {
+                val res = DirectActions.run(appCtx, plan)
+                return@withContext Result(res.ok, res.say, step)
+            }
+
+            val s = svc ?: return@withContext Result(
+                false,
+                "خدمة الوصول مش شغالة — فعّلها من إعدادات أندرويد الأول",
+                step
+            )
+            TomaLog.line("PATH", "screen", "${plan.action} | step=$step")
+            val beforeSig = signature(s.currentPackage(), elements)
             var actionDesc = plan.action
             when (plan.action) {
                 "done" -> return@withContext Result(true, plan.say.ifBlank { "خلصت" }, step)
@@ -119,26 +138,26 @@ object AgentLoop {
                     history.add("طلبت قايمة التطبيقات كاملة")
                 }
                 "open_app" -> {
-                    val pkg = plan.pkg.trim()
-                    if (pkg.isEmpty()) {
+                    val pkgWanted = plan.pkg.trim()
+                    if (pkgWanted.isEmpty()) {
                         history.add("فتح تطبيق → من غير باكدج")
                         return@withContext Result(false, "الموديل ماختارش تطبيق", step)
                     }
-                    val known = apps.firstOrNull { it.pkg == pkg }
+                    val known = apps.firstOrNull { it.pkg == pkgWanted }
                     if (known == null) {
-                        history.add("فتح «$pkg» → مش في القايمة")
+                        history.add("فتح «$pkgWanted» → مش في القايمة")
                         return@withContext Result(
                             false,
-                            "الموديل اختار «$pkg» وده مش من التطبيقات اللي على الجهاز",
+                            "الموديل اختار «$pkgWanted» وده مش من التطبيقات اللي على الجهاز",
                             step
                         )
                     }
-                    val ok = svc.launchPackage(pkg)
-                    history.add("فتحت «${known.label}» ($pkg) → ${if (ok) "اتفتح" else "مقدرتش"}")
+                    val ok = s.launchPackage(pkgWanted)
+                    history.add("فتحت «${known.label}» ($pkgWanted) → ${if (ok) "اتفتح" else "مقدرتش"}")
                     if (!ok) return@withContext Result(false, "لاقيت «${known.label}» بس مقدرتش أفتحه", step)
                     // التطبيق بياخد لحظة يفتح: بنستنى الباكدج يبان والشاشة تبقى فيها عناصر
-                    val ready = awaitScreen(svc, pkg, 2500L)
-                    TomaLog.line("SCREEN", "after-open", "pkg=${svc.currentPackage()} | ready=$ready")
+                    val ready = awaitScreen(s, pkgWanted, 2500L)
+                    TomaLog.line("SCREEN", "after-open", "pkg=${s.currentPackage()} | ready=$ready")
                 }
                 "tap" -> {
                     val el = elements.getOrNull(plan.index)
@@ -146,16 +165,16 @@ object AgentLoop {
                         history.add("ضغط على عنصر ${plan.index} → مش موجود")
                         return@withContext Result(false, "العنصر اللي اخترته مش موجود على الشاشة", step)
                     }
-                    val ok = svc.tapElement(plan.index)
+                    val ok = s.tapElement(plan.index)
                     history.add("ضغطت على «${el.label}» → ${if (ok) "تم" else "فشل"}")
                     if (!ok) return@withContext Result(false, "مقدرتش أضغط على «${el.label}»", step)
                 }
                 "scroll" -> {
-                    val ok = svc.scroll(plan.direction)
+                    val ok = s.scroll(plan.direction)
                     history.add("سكرول ${plan.direction} → ${if (ok) "تم" else "فشل"}")
                 }
                 "back" -> {
-                    svc.goBack()
+                    s.goBack()
                     history.add("رجعت لورا")
                 }
                 "type" -> {
@@ -164,12 +183,12 @@ object AgentLoop {
                         history.add("كتابة → من غير نص")
                         return@withContext Result(false, "الموديل مادّانيش نص أكتبه", step)
                     }
-                    val ok = svc.setText(plan.index, txt)
+                    val ok = s.setText(plan.index, txt)
                     history.add("كتبت «${txt.take(30)}» → ${if (ok) "اتكتب" else "الخانة مش موجودة أو رفضت"}")
                     if (!ok) return@withContext Result(false, "مقدرتش أكتب في الخانة", step)
                 }
                 "enter" -> {
-                    val ok = svc.imeEnter()
+                    val ok = s.imeEnter()
                     history.add("دست إرسال/بحث → ${if (ok) "تم" else "مفيش زرار إرسال في الخانة"}")
                     if (!ok) return@withContext Result(false, "مفيش زرار إرسال أو بحث في الشاشة دي", step)
                 }
@@ -177,12 +196,12 @@ object AgentLoop {
             }
             if (appsMode == "first") appsMode = "none"
             // بعد أي أكشن: بنستنى الشاشة تبقى مقروءة بدل ما نسأل الموديل على شاشة فاضية
-            awaitScreen(svc, null, 1200L)
+            awaitScreen(s, null, 1200L)
             delay(SETTLE_MS)
             // «تم» معناها الشاشة اتحركت فعلًا، مش إن النداء ما رماش استثناء
-            val afterElements = svc.dumpScreen()
-            svc.setElements(afterElements)
-            val afterSig = signature(svc, afterElements)
+            val afterElements = s.dumpScreen()
+            s.setElements(afterElements)
+            val afterSig = signature(s.currentPackage(), afterElements)
             if (afterSig == beforeSig) {
                 noChangeStreak += 1
                 TomaLog.line("SCREEN", "no-change", "step=$step | $actionDesc | streak=$noChangeStreak")
