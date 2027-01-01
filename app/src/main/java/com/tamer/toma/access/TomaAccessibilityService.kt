@@ -34,11 +34,27 @@ class TomaAccessibilityService : AccessibilityService() {
         TomaLog.line("A11Y", "connected", "")
     }
 
+    /** آخر حدث جاي من تطبيق تاني — أساس انتظار الهدوء. */
+    @Volatile private var lastForeignEventAt = 0L
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // مش محتاجين نتتبع الأحداث — بنقرا الشاشة وقت الطلب.
-        // بس أي استثناء هنا بيقتل الخدمة، فبنلمّه ونسجّله.
-        runCatching { event?.eventType }
-            .onFailure { TomaLog.line("A11Y", "event-error", (it.message ?: "").take(100)) }
+        runCatching {
+            val pkg = event?.packageName?.toString().orEmpty()
+            // أحداث تطبيقنا نفسه (الفقاعة واللوحة) مش بتتحسب — وإلا كنا بنستنى نفسنا
+            if (pkg.isNotEmpty() && pkg != packageName) {
+                lastForeignEventAt = System.currentTimeMillis()
+            }
+        }.onFailure { TomaLog.line("A11Y", "event-error", (it.message ?: "").take(100)) }
+    }
+
+    /** بيستنى لحد ما الشاشة تهدى: quietMs من غير حدث، وبسقف maxMs. */
+    suspend fun awaitQuiet(quietMs: Long, maxMs: Long) {
+        val started = System.currentTimeMillis()
+        while (System.currentTimeMillis() - started < maxMs) {
+            val since = System.currentTimeMillis() - lastForeignEventAt
+            if (since >= quietMs) return
+            kotlinx.coroutines.delay(50L)
+        }
     }
 
     override fun onInterrupt() = Unit

@@ -418,4 +418,164 @@ object Planner {
             if (!has) append("\n$preferred نفسه مش موجود، بس فيه بدائل فوق.")
         }
     }
+
+    private val SYSTEM_LINES = """
+        إنت تومة، مساعدة على موبايل تامر. بترد بسطور أوامر، سطر واحد لكل خطوة،
+        والسطور بتتنفّذ بالترتيب أول ما توصل — فمتكتبش خطوة بتعتمد على نتيجة لسه مجتش.
+
+        صيغة السطور (حرفيًا كده، من غير JSON ومن غير شرح):
+        tap <رقم> <اسم العنصر>
+        long_press <رقم> <اسم العنصر>
+        type <رقم أو -> <النص>
+        enter
+        scroll <up|down>
+        swipe <x1> <y1> <x2> <y2> [ملي ثانية]
+        drag <x1> <y1> <x2> <y2> [ملي ثانية]
+        back
+        home
+        recents
+        open_app <باكدج من القايمة>
+        open_link <لينك كامل>
+        alarm <ساعة> <دقيقة> <اسم>
+        timer <ثواني> <اسم>
+        reminder <النص>
+        call <رقم أو اسم>
+        sms <رقم أو اسم> <النص>
+        toggle <wifi|bluetooth|brightness|torch>
+        notify <عنوان> | <نص>
+        media <play|pause|next|prev>
+        say <جملة قصيرة>
+        done <جملة قصيرة>
+        fail <السبب>
+
+        قواعد:
+        - الرقم لازم يكون من قايمة الشاشة اللي جاية تحت، والاسم لازم يطابق العنصر فعلاً.
+          لو مش متأكد، اكتب fail بدل ما تخمّن.
+        - لو الشاشة اتغيرت والسطر مش مطابق، هيتوقف كل اللي بعده — فخلي كل سطر محسوب.
+        - خليها ٣-٥ سطور بالكتير. آخر سطر done أو fail.
+        - لو تامر طلب تطبيق مش متسطّب، استخدم open_link على موقعه وكمّل على الشاشة.
+        - لو الطلب قصير ومش واضح لوحده زي «اتأكد تاني» أو «كمّل»، فهو بيكمّل الأمر اللي قبله.
+        - عربي مصري قصير في say و done.
+    """.trimIndent()
+
+    /**
+     * بيسأل الموديل ويبعت كل سطر كامل أول ما يوصل.
+     * بيرجّع رسالة فشل بالعربي أو null لو مشي تمام.
+     */
+    suspend fun stream(
+        ctx: Context,
+        request: String,
+        apps: String,
+        screen: String,
+        history: List<String>,
+        foreground: String = "",
+        recent: String = "",
+        inSession: Boolean = false,
+        onLine: suspend (String) -> Unit
+    ): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val key = Prefs.geminiKey(ctx)
+        if (key.isEmpty()) return@withContext "مفيش مفتاح Gemini محفوظ — اكتبه في الشاشة واضغط «حفظ المفتاح»"
+        val fgBlock = if (foreground.isBlank()) "" else "إنت دلوقتي جوه: $foreground"
+        val sessionBlock = if (inSession) "إنت في نفس المحادثة المستمرة — الطلب بيكمّل على اللي قبله." else ""
+        val recentBlock = recent.ifBlank { "(مفيش أوامر قبل كده)" }
+        val historyText = if (history.isEmpty()) "(لسه مفيش خطوات)" else history.takeLast(6).joinToString("\n")
+        val prompt = """
+            طلب تامر: $request
+
+            $fgBlock
+            $sessionBlock
+
+            آخر أوامر قبل كده (الأحدث تحت):
+            $recentBlock
+
+            اللي اتنفّذ في الأمر ده:
+            $historyText
+
+            التطبيقات المتركّبة (اسم — باكدج):
+            $apps
+
+            الشاشة دلوقتي:
+            $screen
+        """.trimIndent()
+
+        val model = resolveModel(ctx, key)
+        val url = "$BASE/models/${model.id}:streamGenerateContent?alt=sse&key=$key"
+        val body = JSONObject()
+            .put("contents", JSONArray().put(
+                JSONObject().put("role", "user")
+                    .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+            ))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_LINES))))
+            .put("generationConfig", JSONObject().put("temperature", 0.2))
+        val req = Request.Builder().url(url)
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        val started = System.currentTimeMillis()
+        var emitted = 0
+        var firstAt = 0L
+        var attempt = 0
+        while (true) {
+            attempt += 1
+            val outcome = runCatching {
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val raw = resp.body?.string().orEmpty()
+                        TomaLog.line("STREAM", "http-${resp.code}", apiError(raw, resp.code))
+                        return@use resp.code to null
+                    }
+                    val src = resp.body?.source()
+                        ?: return@use 0 to "رد فاضي من الموديل"
+                    val buf = StringBuilder()
+                    while (true) {
+                        val line = src.readUtf8Line() ?: break
+                        if (!line.startsWith("data:")) continue
+                        val payload = line.removePrefix("data:").trim()
+                        if (payload == "[DONE]") break
+                        val text = runCatching {
+                            JSONObject(payload).optJSONArray("candidates")?.optJSONObject(0)
+                                ?.optJSONObject("content")?.optJSONArray("parts")
+                                ?.optJSONObject(0)?.optString("text").orEmpty()
+                        }.getOrDefault("")
+                        if (text.isEmpty()) continue
+                        buf.append(text)
+                        while (true) {
+                            val i = buf.indexOf("\n")
+                            if (i < 0) break
+                            val l = buf.substring(0, i).trim()
+                            buf.delete(0, i + 1)
+                            if (l.isNotEmpty()) {
+                                if (firstAt == 0L) firstAt = System.currentTimeMillis() - started
+                                emitted += 1
+                                onLine(l)
+                            }
+                        }
+                    }
+                    val tail = buf.toString().trim()
+                    if (tail.isNotEmpty()) {
+                        if (firstAt == 0L) firstAt = System.currentTimeMillis() - started
+                        emitted += 1
+                        onLine(tail)
+                    }
+                    0 to null
+                }
+            }.getOrElse { e ->
+                TomaLog.line("STREAM", "error", "${e.javaClass.simpleName}: ${e.message ?: ""}".take(120))
+                0 to "مشكلة اتصال — ${e.message ?: e.javaClass.simpleName}"
+            }
+            val (code, err) = outcome
+            val retriable = err == null && (code == 429 || code == 503) || (err != null && code == 0 && emitted == 0)
+            if (err == null && code == 0) break
+            if (attempt <= 2 && retriable && emitted == 0) {
+                TomaLog.line("STREAM", "retry", "code=$code | محاولة $attempt من 2 بعد 700ms")
+                Thread.sleep(700L)
+                continue
+            }
+            TomaLog.line("STREAM", "fail", "code=$code | ${err ?: ""}".take(120))
+            return@withContext err ?: "الموديل مشغول دلوقتي — جرّب تاني بعد لحظة"
+        }
+        TomaLog.line("STREAM", "done", "lines=$emitted | first=${firstAt}ms | total=${System.currentTimeMillis() - started}ms")
+        null
+    }
+
 }
