@@ -328,14 +328,19 @@ object LiveSession {
                             )
                         )
                     )
-                    .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
-                    .put("sessionResumption", JSONObject())
+                    // الاستئناف وضغط السياق بيتضافوا بعد ما الجلسة تثبت —
+                    // الفريم الأول بنخليه نفس اللي اتأكد إنه شغال بالظبط
             )
             val frame = setup.toString()
-            TomaLog.line("LIVE", "setup-frame", frame.take(400))
+            TomaLog.line("LIVE", "setup-json", frame.take(400))
             val sent = webSocket.send(frame)
             LiveSession.setupSent = sent
             TomaLog.line("LIVE", "setup", "sent=$sent | bytes=${frame.length} | keys=${setup.keys().asSequence().toList()}")
+        }
+
+        /** Gemini بيرد أحيانًا بفريم ثنائي؛ من غير ده السيرفر يبان ساكت. */
+        override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+            onMessage(webSocket, bytes.utf8())
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
