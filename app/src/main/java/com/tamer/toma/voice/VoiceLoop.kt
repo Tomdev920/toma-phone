@@ -25,6 +25,8 @@ object VoiceLoop {
     @Volatile private var ctx: Context? = null
     private var silenceStreak = 0
     private var turns = 0
+    /** آخر نص جزئي — بنكمّل عليه لو الجلسة اتقطعت قبل آخر كلمة. */
+    private var lastPartial = ""
 
     fun isActive(): Boolean = active
 
@@ -33,6 +35,7 @@ object VoiceLoop {
         if (active) return
         active = true
         ctx = app
+        lastPartial = ""
         silenceStreak = 0
         turns = 0
         Prefs.setContinuous(app, true)
@@ -65,8 +68,19 @@ object VoiceLoop {
         VoiceRunner.setListening(true)
         VoiceController.startListening(
             app,
-            onPartial = { VoiceRunner.setHeard(it) },
-            onFinal = { text ->
+            onPartial = {
+                lastPartial = it
+                VoiceRunner.setHeard(it)
+            },
+            onFinal = { raw ->
+                // بعض المرات النتيجة النهائية أقصر من آخر جزئي (آخر كلمة اتقطعت)
+                val text = when {
+                    raw.isBlank() -> lastPartial
+                    lastPartial.length > raw.length && lastPartial.startsWith(raw) -> lastPartial
+                    else -> raw
+                }
+                lastPartial = ""
+                TomaLog.line("VOICE", "final", "الجملة كاملة: ${text.take(120)}")
                 silenceStreak = 0
                 VoiceRunner.setListening(false)
                 if (isStopWord(text)) {
