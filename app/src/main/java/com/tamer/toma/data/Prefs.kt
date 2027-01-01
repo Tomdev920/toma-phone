@@ -28,6 +28,10 @@ object Prefs {
     fun continuous(ctx: Context): Boolean = p(ctx).getBoolean("continuous", false)
     fun setContinuous(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("continuous", on).apply()
 
+    /** الفقاعة الجديدة (القطرة). بتتقفل لوحدها لو حصل كراش وهي بترسم. */
+    fun droplet(ctx: Context): Boolean = p(ctx).getBoolean("droplet", true)
+    fun setDroplet(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("droplet", on).apply()
+
     fun bubbleOn(ctx: Context): Boolean = p(ctx).getBoolean("bubble", true)
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
 

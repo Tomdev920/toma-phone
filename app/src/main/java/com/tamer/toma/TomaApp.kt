@@ -37,6 +37,13 @@ class TomaApp : Application() {
                     append(tail)
                 }
                 CrashStore.save(applicationContext, body)
+                // كراش جاي من رسم القطرة → المرة الجاية فقاعة عادية بدل ما نقع تاني
+                val fromBubble = trace.contains("DropletBubble") || trace.contains("ComposeView") ||
+                    trace.contains("androidx.compose") || trace.contains("BubbleController")
+                if (fromBubble) {
+                    com.tamer.toma.data.Prefs.setDroplet(applicationContext, false)
+                    TomaLog.line("BUBBLE", "droplet-off", "كراش في رسم القطرة — رجعت للفقاعة العادية")
+                }
                 TomaLog.line("CRASH", error.javaClass.simpleName, error.message?.take(120).orEmpty())
             }
             previous?.uncaughtException(thread, error)

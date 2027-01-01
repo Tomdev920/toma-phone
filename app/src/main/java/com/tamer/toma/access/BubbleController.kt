@@ -14,6 +14,10 @@ import android.widget.TextView
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -48,14 +52,20 @@ object BubbleController {
     private var owner: OverlayOwner? = null
 
     /** ComposeView جوه overlay محتاج LifecycleOwner وSavedStateRegistry بنفسه. */
-    private class OverlayOwner : LifecycleOwner, ViewModelStoreOwner {
+    private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
         private val registry = LifecycleRegistry(this)
+        private val controller = SavedStateRegistryController.create(this)
         private val store = ViewModelStore()
 
         override val lifecycle: Lifecycle get() = registry
+        override val savedStateRegistry: SavedStateRegistry get() = controller.savedStateRegistry
         override val viewModelStore: ViewModelStore get() = store
 
         fun start() {
+            runCatching {
+                controller.performAttach()
+                controller.performRestore(null)
+            }.onFailure { TomaLog.line("BUBBLE", "savedstate", (it.message ?: "").take(100)) }
             registry.currentState = Lifecycle.State.RESUMED
         }
 
@@ -81,18 +91,72 @@ object BubbleController {
         val size = (84 * dm.density).toInt()
         val sizeH = (64 * dm.density).toInt()
 
-        val own = OverlayOwner().also { it.start() }
-        owner = own
-        val bubble = ComposeView(ctx).apply {
-            setViewTreeLifecycleOwner(own)
-            setViewTreeViewModelStoreOwner(own)
-            setContent {
-                DropletBubble(
-                    state = bubbleState.value,
-                    voiceAmp = ampState.value,
-                    flipped = flippedState.value
-                )
+        // ١) البديل الجاهز: فقاعة عادية بتظهر مهما حصل
+        val fallback = TextView(ctx).apply {
+            text = "ت"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#E07A3F"))
+                setStroke((2 * dm.density).toInt(), Color.WHITE)
             }
+        }
+        val holder = android.widget.FrameLayout(ctx)
+        holder.addView(
+            fallback,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // ٢) القطرة فوقه. أي فشل هنا بيشيلها ويسيب البديل شغال
+        if (Prefs.droplet(ctx)) {
+            runCatching {
+                val own = OverlayOwner().also { it.start() }
+                owner = own
+                val compose = ComposeView(ctx).apply {
+                    setViewTreeLifecycleOwner(own)
+                    setViewTreeSavedStateRegistryOwner(own)
+                    setViewTreeViewModelStoreOwner(own)
+                    setContent {
+                        androidx.compose.material3.MaterialTheme {
+                            DropletBubble(
+                                state = bubbleState.value,
+                                voiceAmp = ampState.value,
+                                flipped = flippedState.value
+                            )
+                        }
+                    }
+                }
+                holder.addView(
+                    compose,
+                    android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+                compose.post {
+                    runCatching {
+                        if (compose.width > 0 && compose.height > 0) {
+                            fallback.visibility = View.GONE
+                            TomaLog.line("BUBBLE", "droplet", "القطرة اترسمت ${compose.width}x${compose.height}")
+                        } else {
+                            TomaLog.line("BUBBLE", "droplet-empty", "مقاس صفر — البديل ظاهر")
+                        }
+                    }
+                }
+            }.onFailure {
+                TomaLog.line(
+                    "BUBBLE", "compose-failed",
+                    "${it.javaClass.simpleName}: ${it.message ?: ""}".take(140)
+                )
+                Prefs.setDroplet(ctx, false)
+            }
+        } else {
+            TomaLog.line("BUBBLE", "plain", "فقاعة عادية")
         }
 
         val savedX = Prefs.bubbleX(ctx)
@@ -117,7 +181,7 @@ object BubbleController {
         var moved = false
         var downAt = 0L
 
-        bubble.setOnTouchListener { _, ev ->
+        holder.setOnTouchListener { _, ev ->
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = lp.x
@@ -135,7 +199,7 @@ object BubbleController {
                     if (moved) {
                         lp.x = clampX(startX + dx, size, dm.widthPixels)
                         lp.y = clampY(startY + dy, sizeH, dm.heightPixels)
-                        runCatching { manager.updateViewLayout(bubble, lp) }
+                        runCatching { manager.updateViewLayout(holder, lp) }
                     }
                     true
                 }
@@ -145,7 +209,7 @@ object BubbleController {
                         val mid = dm.widthPixels / 2
                         lp.x = if (lp.x + size / 2 < mid) 8 else dm.widthPixels - size - 8
                         lp.y = clampY(lp.y, sizeH, dm.heightPixels)
-                        runCatching { manager.updateViewLayout(bubble, lp) }
+                        runCatching { manager.updateViewLayout(holder, lp) }
                         Prefs.setBubblePos(ctx, lp.x, lp.y)
                         TomaLog.line("BUBBLE", "moved", "x=${lp.x} | y=${lp.y}")
                     } else {
@@ -165,8 +229,8 @@ object BubbleController {
             }
         }
 
-        runCatching { manager.addView(bubble, lp) }
-        view = bubble
+        runCatching { manager.addView(holder, lp) }
+        view = holder
         params = lp
 
         // لوحة صغيرة جنب الفقاعة: اللي سمعته والرد. مش بتاخد لمس ومش بتغطي الشاشة.
