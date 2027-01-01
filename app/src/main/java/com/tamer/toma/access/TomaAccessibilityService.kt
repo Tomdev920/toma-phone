@@ -108,6 +108,59 @@ class TomaAccessibilityService : AccessibilityService() {
         }
     }
 
+
+    /** ضغط طويل على عنصر: نفس النقطة، بس الضغطة 700ms بدل 60. */
+    fun longPressElement(index: Int): Boolean {
+        val el = lastElements.getOrNull(index) ?: return false
+        return holdAt(el.bounds.centerX().toFloat(), el.bounds.centerY().toFloat(), 700L)
+    }
+
+    /** ضغطة ساكنة على إحداثيات — دي اللي بتتحسب long press. */
+    fun holdAt(x: Float, y: Float, ms: Long): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, ms)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+    }
+
+    /** سوايب/دراج من نقطة لنقطة بمدة محددة. المدة الطويلة = دراج ماسك. */
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, ms.coerceIn(50L, 3000L))
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+    }
+
+    fun recents(): Boolean =
+        runCatching { performGlobalAction(GLOBAL_ACTION_RECENTS) }.getOrDefault(false)
+
+    /**
+     * كتابة في الخانة المختارة بس. index = -1 يعني اللي عليها المؤشر.
+     * مفيش رجوع لأول خانة في الشاشة: لو العنصر مش خانة، بنرجّع خطأ.
+     */
+    fun typeInto(index: Int, text: String): Boolean {
+        val target = resolveField(index) ?: return false
+        return writeTo(target, index, text)
+    }
+
+    /** بيرجّع الخانة المطلوبة بالظبط، أو اللي عليها المؤشر لو index = -1. */
+    private fun resolveField(index: Int): AccessibilityNodeInfo? {
+        val root = runCatching { rootInActiveWindow }.getOrNull()
+        if (index < 0) {
+            val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+            return if (focused != null && focused.isEditable) focused else null
+        }
+        val el = lastElements.getOrNull(index) ?: return null
+        if (root == null) return null
+        val byBounds = findNodeAt(root, el.bounds.centerX(), el.bounds.centerY(), 0) ?: return null
+        // لو العنصر نفسه مش editable، بندوّر جوه أولاده (نص جوه خانة)
+        if (byBounds.isEditable) return byBounds
+        return findFirstEditable(byBounds, 0)
+    }
+
     /** ضغط في نص العنصر رقم index من آخر قراءة. بيرجّع false لو مش موجود. */
     fun tapElement(index: Int): Boolean {
         val el = lastElements.getOrNull(index) ?: return false
@@ -149,17 +202,20 @@ class TomaAccessibilityService : AccessibilityService() {
      * كتابة نص في خانة: ACTION_SET_TEXT الأول، ولو الخانة رفضت → تركيز + حافظة + لصق.
      * index = -1 يعني الخانة اللي عليها المؤشر.
      */
-    fun setText(index: Int, text: String): Boolean {
-        val target = findEditable(index)
-        if (target == null) {
-            TomaLog.line("TYPE", "no-field", "index=$index")
-            return false
-        }
+    fun setText(index: Int, text: String): Boolean = typeInto(index, text)
+
+    private fun writeTo(target: AccessibilityNodeInfo, index: Int, text: String): Boolean {
         val args = android.os.Bundle().apply {
             putCharSequence(
                 AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                 text
             )
+        }
+        // ١) InputMethod بتاعنا لو مفعّل — أنضف من ACTION_SET_TEXT في WebView وكومبوز
+        val byIme = com.tamer.toma.input.TomaIme.commit(target, text)
+        if (byIme) {
+            TomaLog.line("TYPE", "ime", "index=$index | chars=${text.length}")
+            return true
         }
         val set = runCatching {
             target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)

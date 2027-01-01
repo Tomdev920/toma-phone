@@ -350,6 +350,17 @@ private fun HomeScreen() {
             shape = RoundedCornerShape(14.dp)
         ) { Text("لوج التطوير (مؤقت)", color = Soft, fontWeight = FontWeight.Bold) }
 
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                runCatching {
+                    ctx.startActivity(Intent(ctx, TestActivity::class.java))
+                }.onFailure { lastResult = "مقدرتش أفتح شاشة الاختبار" }
+            },
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) { Text("اختبار الحركة", color = Soft, fontSize = 12.sp) }
+
         Spacer(Modifier.height(24.dp))
     }
 

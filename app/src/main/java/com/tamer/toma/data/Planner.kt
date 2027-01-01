@@ -40,7 +40,12 @@ object Planner {
         val minute: Int = -1,
         val seconds: Int = 0,
         val label: String = "",
-        val mediaAction: String = ""
+        val mediaAction: String = "",
+        val x1: Int = -1,
+        val y1: Int = -1,
+        val x2: Int = -1,
+        val y2: Int = -1,
+        val ms: Int = 0
     )
 
     /** نجاح أو فشل بسبب مكتوب — مفيش صندوق أسود. */
@@ -74,6 +79,11 @@ object Planner {
         - enter: تدوس زرار الإرسال/البحث في الكيبورد (بعد ما تكتب في خانة بحث أو رسالة).
         - tap: تدوس على عنصر موجود في القايمة. حط رقمه في index.
         - scroll: تعمل سكرول. direction = "down" أو "up".
+        - long_press: ضغط طويل على عنصر. حط رقمه في index.
+        - swipe: سوايب من نقطة لنقطة. حط x1,y1,x2,y2 وms (المدة بالملي ثانية، 300 عادي).
+        - drag: زي السوايب بس ماسك أطول (900ms) — للسحب والإفلات.
+        - recents: تفتح قايمة التطبيقات الأخيرة.
+        - home: ترجع للشاشة الرئيسية.
         - back: ترجع لورا.
         - done: الشغل خلص.
         - fail: مش لاقي اللي هو عايزه.
@@ -159,6 +169,7 @@ object Planner {
                     .put("action", JSONObject().put("type", "STRING")
                         .put("enum", JSONArray(listOf(
                             "open_app", "tap", "scroll", "back", "type", "enter", "list_apps", "done", "fail",
+                            "long_press", "swipe", "drag", "recents", "home",
                             "set_alarm", "set_timer", "reminder", "call", "send_sms", "open_url", "open_link", "media", "toggle", "notify"
                         ))))
                     .put("index", JSONObject().put("type", "INTEGER"))
@@ -176,6 +187,11 @@ object Planner {
                     .put("seconds", JSONObject().put("type", "INTEGER"))
                     .put("label", JSONObject().put("type", "STRING"))
                     .put("media", JSONObject().put("type", "STRING"))
+                    .put("x1", JSONObject().put("type", "INTEGER"))
+                    .put("y1", JSONObject().put("type", "INTEGER"))
+                    .put("x2", JSONObject().put("type", "INTEGER"))
+                    .put("y2", JSONObject().put("type", "INTEGER"))
+                    .put("ms", JSONObject().put("type", "INTEGER"))
             )
             .put("required", JSONArray(listOf("action", "say")))
 
@@ -290,7 +306,12 @@ object Planner {
                         minute = o.optInt("minute", -1),
                         seconds = o.optInt("seconds", 0),
                         label = o.optString("label", ""),
-                        mediaAction = o.optString("media", "")
+                        mediaAction = o.optString("media", ""),
+                        x1 = o.optInt("x1", -1),
+                        y1 = o.optInt("y1", -1),
+                        x2 = o.optInt("x2", -1),
+                        y2 = o.optInt("y2", -1),
+                        ms = o.optInt("ms", 0)
                     )
                 )
             }

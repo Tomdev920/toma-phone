@@ -179,7 +179,7 @@ object AgentLoop {
                         return@withContext Result(false, "العنصر اللي اخترته مش موجود على الشاشة", step)
                     }
                     val ok = s.tapElement(plan.index)
-                    history.add("ضغطت على «${el.label}» → ${if (ok) "تم" else "فشل"}")
+                    history.add("ضغطت على «${el.label}» → ${if (ok) "اتبعت" else "فشل"}")
                     if (!ok) return@withContext Result(false, "مقدرتش أضغط على «${el.label}»", step)
                 }
                 "scroll" -> {
@@ -187,8 +187,39 @@ object AgentLoop {
                     history.add("سكرول ${plan.direction} → ${if (ok) "تم" else "فشل"}")
                 }
                 "back" -> {
-                    s.goBack()
-                    history.add("رجعت لورا")
+                    val ok = s.goBack()
+                    history.add("رجعت لورا → ${if (ok) "اتبعت" else "فشل"}")
+                }
+                "home" -> {
+                    val ok = s.goHome()
+                    history.add("رجعت للرئيسية → ${if (ok) "اتبعت" else "فشل"}")
+                }
+                "recents" -> {
+                    val ok = s.recents()
+                    history.add("فتحت التطبيقات الأخيرة → ${if (ok) "اتبعت" else "فشل"}")
+                }
+                "long_press" -> {
+                    val el = elements.getOrNull(plan.index)
+                    if (el == null) {
+                        history.add("ضغط طويل على ${plan.index} → مش موجود")
+                        return@withContext Result(false, "العنصر اللي اخترته مش موجود على الشاشة", step)
+                    }
+                    val ok = s.longPressElement(plan.index)
+                    history.add("ضغط طويل على «${el.label}» → ${if (ok) "اتبعت" else "فشل"}")
+                    if (!ok) return@withContext Result(false, "مقدرتش أعمل ضغط طويل على «${el.label}»", step)
+                }
+                "swipe", "drag" -> {
+                    if (plan.x1 < 0 || plan.y1 < 0 || plan.x2 < 0 || plan.y2 < 0) {
+                        history.add("${plan.action} → من غير إحداثيات")
+                        return@withContext Result(false, "محتاج إحداثيات البداية والنهاية للسوايب", step)
+                    }
+                    val ms = if (plan.ms > 0) plan.ms.toLong() else if (plan.action == "drag") 900L else 300L
+                    val ok = s.swipe(
+                        plan.x1.toFloat(), plan.y1.toFloat(),
+                        plan.x2.toFloat(), plan.y2.toFloat(), ms
+                    )
+                    history.add("${plan.action} (${plan.x1},${plan.y1})→(${plan.x2},${plan.y2}) ${ms}ms → ${if (ok) "اتبعت" else "فشل"}")
+                    if (!ok) return@withContext Result(false, "مقدرتش أعمل ${plan.action} على الشاشة دي", step)
                 }
                 "type" -> {
                     val txt = plan.text

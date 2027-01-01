@@ -59,6 +59,24 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".TestActivity"
+            android:exported="false"
+            android:label="اختبار الحركة" />
+
+        <service
+            android:name=".input.TomaIme"
+            android:exported="true"
+            android:label="تومة — كتابة"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/toma_ime" />
+        </service>
+
         <service
             android:name=".voice.TomaVoiceService"
             android:exported="false"
