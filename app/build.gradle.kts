@@ -13,8 +13,8 @@ android {
     minSdk = 30
     targetSdk = 36
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    versionCode = 49
-    versionName = "0.20.20"
+    versionCode = 50
+    versionName = "0.20.21"
     resourceConfigurations += listOf("ar", "en")
     // أندرويد فقط: arm64 + armv7. مفيش x86 عشان حجم الـAPK.
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

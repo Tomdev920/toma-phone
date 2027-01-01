@@ -52,13 +52,17 @@ object VoiceRunner {
             return
         }
         state.value = state.value.copy(listening = true, heard = "")
+        resetInstant()
         VoiceController.ensureInit(ctx)
         VoiceController.startListening(
             ctx,
-            onPartial = { state.value = state.value.copy(heard = it) },
+            onPartial = {
+                state.value = state.value.copy(heard = it)
+                tryInstant(ctx, it, speak = true)
+            },
             onFinal = { text ->
                 state.value = state.value.copy(listening = false, heard = text)
-                run(ctx, text)
+                if (!tryInstant(ctx, text, speak = true)) run(ctx, text)
             },
             onError = { why ->
                 state.value = state.value.copy(listening = false)
@@ -101,6 +105,30 @@ object VoiceRunner {
 
     fun setStep(s: String) {
         state.value = state.value.copy(step = s)
+    }
+
+    private var instantFired = false
+
+    fun resetInstant() {
+        instantFired = false
+    }
+
+    /**
+     * leadingOpen: أول ما النص يبان فيه «افتح/شغل + تطبيق أو موقع» بننفّذ على طول،
+     * من غير ما نستنى آخر الجملة ولا الموديل. مرة واحدة في كل جملة.
+     */
+    fun tryInstant(ctx: Context, text: String, speak: Boolean): Boolean {
+        if (instantFired) return false
+        val hit = Instant.match(ctx, text) ?: return false
+        instantFired = true
+        val say = Instant.fire(ctx, hit)
+        if (say == null) {
+            instantFired = false
+            return false
+        }
+        state.value = state.value.copy(lastSay = say, busy = false)
+        if (speak) VoiceController.speak(say)
+        return true
     }
 
     fun setHeard(t: String) {

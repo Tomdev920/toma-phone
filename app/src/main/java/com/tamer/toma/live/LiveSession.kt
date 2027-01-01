@@ -1068,6 +1068,10 @@ object LiveSession {
                 heardText = (heardText + it)
                 TomaLog.line("LIVE", "heard", it.take(160))
                 com.tamer.toma.voice.VoiceRunner.setHeard(heardText.take(200))
+                // leadingOpen: نفس المطابق اللحظي وهو لسه بيتكلم
+                LiveSession.appCtx?.let { c ->
+                    com.tamer.toma.voice.VoiceRunner.tryInstant(c, heardText, speak = false)
+                }
             }
             sc?.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
                 saidText = (saidText + it)
@@ -1103,6 +1107,7 @@ object LiveSession {
                 LiveSession.speaking = false
                 heardText = ""
                 saidText = ""
+                com.tamer.toma.voice.VoiceRunner.resetInstant()
                 VoiceRunner.setPhase("listen")
             }
             // أداة
