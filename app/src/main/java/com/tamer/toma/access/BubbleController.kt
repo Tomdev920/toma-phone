@@ -419,6 +419,29 @@ object BubbleController {
     private fun clampX(x: Int, size: Int, screenW: Int): Int = x.coerceIn(0, (screenW - size).coerceAtLeast(0))
     private fun clampY(y: Int, size: Int, screenH: Int): Int = y.coerceIn(0, (screenH - size).coerceAtLeast(0))
 
+    /**
+     * بيخفي الفقاعة للحظة التصوير بس ويرجّعها فورًا.
+     * الإخفاء على الـmain، والتصوير على ثريد تاني، والرجوع في finally.
+     */
+    fun hideBriefly(block: () -> Unit) {
+        val v = view
+        main.post {
+            val wasVisible = v?.visibility == View.VISIBLE
+            runCatching { if (wasVisible) v?.visibility = View.INVISIBLE }
+            main.postDelayed({
+                Thread {
+                    try {
+                        block()
+                    } catch (t: Throwable) {
+                        TomaLog.line("BUBBLE", "capture-fail", t.javaClass.simpleName)
+                    } finally {
+                        main.post { runCatching { if (wasVisible) v?.visibility = View.VISIBLE } }
+                    }
+                }.start()
+            }, 35)
+        }
+    }
+
     fun hide(service: TomaAccessibilityService) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { runCatching { hide(service) }.onFailure {

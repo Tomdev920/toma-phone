@@ -45,8 +45,7 @@ object LiveSession {
     private const val MIC_RATE = 16_000
     private const val OUT_RATE = 24_000
     private const val FRAME_BYTES = 3200 // ~100ms @16k mono PCM16
-    private const val MAX_GAIN = 4.0
-    private const val TARGET_PEAK = 7000
+    private const val MIC_GAIN = 3.0
     private const val IDLE_CLOSE_MS = 60_000L
     private const val MAX_SESSION_MS = 10 * 60_000L
 
@@ -58,7 +57,7 @@ object LiveSession {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var ws: WebSocket? = null
     @Volatile var mic: AudioRecord? = null
-    private var micSource = MediaRecorder.AudioSource.MIC
+    private var micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
     private var audioManager: android.media.AudioManager? = null
     private var out: AudioTrack? = null
     private var readerJob: Job? = null
@@ -85,12 +84,20 @@ object LiveSession {
     @Volatile private var playLoggedAt = 0L
     @Volatile private var playBadLoggedAt = 0L
     @Volatile private var micPeak = 0
-    @Volatile private var gain = 1.0
+    @Volatile private var gain = MIC_GAIN
     @Volatile private var speaking = false
     @Volatile private var playbackEndsAt = 0L
     @Volatile private var micMuted = 0L
     @Volatile private var windowMax = 0
-    @Volatile private var gainChangedAt = 0L
+    @Volatile private var micStartedAt = 0L
+    @Volatile private var switchedToMic = false
+    @Volatile private var toolBusy = false
+    @Volatile private var lastFrameHash = 0
+    @Volatile private var lastFrameAt = 0L
+    @Volatile private var framesSent = 0L
+    @Volatile private var framesSkipped = 0L
+    @Volatile private var sendTextNext = true
+    private var screenJob: Job? = null
     @Volatile private var sentChunks = 0L
     @Volatile private var sentBytes = 0L
     @Volatile private var sendLoggedAt = 0L
@@ -137,12 +144,18 @@ object LiveSession {
         micChunks = 0L
         micBytes = 0L
         micPeak = 0
-        gain = 1.0
+        gain = MIC_GAIN
         speaking = false
         playbackEndsAt = 0L
         micMuted = 0L
         windowMax = 0
-        gainChangedAt = 0L
+        switchedToMic = false
+        toolBusy = false
+        lastFrameHash = 0
+        lastFrameAt = 0L
+        framesSent = 0L
+        framesSkipped = 0L
+        sendTextNext = true
         sentChunks = 0L
         sentBytes = 0L
         sendLoggedAt = 0L
@@ -160,7 +173,7 @@ object LiveSession {
         playBadLoggedAt = 0L
         frames = 0L
         firstChunkLogged = false
-        micSource = MediaRecorder.AudioSource.MIC
+        micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
         Prefs.setLive(app, true)
         VoiceRunner.setListening(true)
         VoiceRunner.setPhase("think")
@@ -204,6 +217,7 @@ object LiveSession {
     fun stop(reason: String) {
         if (!active.getAndSet(false)) return
         runCatching { readerJob?.cancel() }
+        runCatching { screenJob?.cancel() }
         runCatching { guardJob?.cancel() }
         runCatching { mic?.stop() }
         runCatching { mic?.release() }
@@ -306,6 +320,7 @@ object LiveSession {
             return
         }
         mic = opened
+        micStartedAt = SystemClock.elapsedRealtime()
         // AEC و NS بيتبنوا على وضع المكالمة بس؛ مع MIC الخام بنسكت الفريمات وقت الكلام بدلهم
         val fxOn = micSource != MediaRecorder.AudioSource.MIC
         val aecOn = runCatching {
@@ -357,9 +372,9 @@ object LiveSession {
                         runCatching { opened.release() }
                         mic = null
                         val chain = listOf(
+                            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                             MediaRecorder.AudioSource.MIC,
-                            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                            MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                            MediaRecorder.AudioSource.VOICE_RECOGNITION
                         )
                         micSource = chain[(chain.indexOf(micSource) + 1) % chain.size]
                         TomaLog.line("LIVE", "mic-switch", "source=$micSource")
@@ -401,16 +416,20 @@ object LiveSession {
                             "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | " +
                                 "gain=x${fmtGain()} | skipped=$micMuted | ${now - micLoggedAt}ms"
                         )
-                        // المكسب من قمة ناعمة لآخر ثواني، بحد أقصى x4، وبيتغيّر كل 3 ثواني كتير.
-                        // وقمة قريبة من الصفر معناها سكوت مش صوت واطي — مش بنرفع المكسب عليها.
+                        // مكسب ثابت من أول ثانية (مش تدرّج) + ليميتر عند المدى الكامل.
+                        // لو القمة لسه واطية على VOICE_COMMUNICATION بنحوّل لـMIC مرة واحدة.
                         windowMax = maxOf(micPeak, (windowMax * 2) / 3)
-                        if (windowMax > 300) {
-                            val want = (TARGET_PEAK.toDouble() / windowMax).coerceIn(1.0, MAX_GAIN)
-                            if (now - gainChangedAt > 3000 && kotlin.math.abs(want - gain) > 0.3) {
-                                gain = want
-                                gainChangedAt = now
-                                TomaLog.line("LIVE", "gain", "x${fmtGain()} | peak=$windowMax")
-                            }
+                        if (!switchedToMic && micSource != MediaRecorder.AudioSource.MIC &&
+                            now - micStartedAt > 3000 && windowMax < 500
+                        ) {
+                            switchedToMic = true
+                            TomaLog.line("LIVE", "mic-switch", "peak=$windowMax واطي — بحوّل لـMIC")
+                            runCatching { opened.stop() }
+                            runCatching { opened.release() }
+                            mic = null
+                            micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                            startMic(ctx)
+                            return@launch
                         }
                         micLoggedAt = now
                         micPeak = 0
@@ -459,6 +478,83 @@ object LiveSession {
                     lastActivity = SystemClock.elapsedRealtime()
                 } else {
                     delay(50)
+                }
+            }
+        }
+    }
+
+    /**
+     * فريمات الشاشة للموديل: صورة JPEG بعرض 768 بجودة 75، بحد أقصى كل 1.1 ثانية،
+     * وبصمة للشاشة تمنع تكرار نفس الفريم. بتقف وقت تنفيذ أداة.
+     * الفقاعة بتختفي للحظة التصوير بس وبترجع فورًا.
+     */
+    fun startScreen(ctx: Context) {
+        screenJob?.cancel()
+        screenJob = scope.launch {
+            while (isActive && active.get()) {
+                delay(400)
+                if (!ready || toolBusy) continue
+                val svc = com.tamer.toma.access.TomaAccessibilityService.instance ?: continue
+                val pkg = runCatching { svc.currentPackage() }.getOrDefault("?")
+                val numbered = runCatching {
+                    com.tamer.toma.access.ScreenDump.render(svc.dumpScreen())
+                }.getOrDefault("")
+                val hash = (pkg + "|" + numbered).hashCode()
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastFrameAt < 1100) continue
+                if (hash == lastFrameHash) {
+                    framesSkipped += 1
+                    continue
+                }
+                var jpeg: ByteArray? = null
+                val latch = java.util.concurrent.CountDownLatch(1)
+                com.tamer.toma.access.BubbleController.hideBriefly {
+                    runCatching {
+                        val bmp = svc.takeScreenBitmap()
+                        if (bmp != null) {
+                            val w = 768
+                            val h = (bmp.height * w / bmp.width.coerceAtLeast(1)).coerceAtLeast(1)
+                            val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, w, h, true)
+                            val bos = java.io.ByteArrayOutputStream()
+                            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, bos)
+                            jpeg = bos.toByteArray()
+                            runCatching { scaled.recycle() }
+                            runCatching { bmp.recycle() }
+                        }
+                    }.onFailure { TomaLog.line("LIVE", "video-fail", it.javaClass.simpleName) }
+                    latch.countDown()
+                }
+                latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                val bytes = jpeg ?: continue
+                if (sendTextNext && numbered.isNotBlank()) {
+                    // قايمة العناصر المرقّمة مع أول فريم وبعد كل تنفيذ
+                    send(
+                        JSONObject().put(
+                            "realtimeInput",
+                            JSONObject().put("text", numbered.take(2000))
+                        )
+                    )
+                    sendTextNext = false
+                }
+                val ok = send(
+                    JSONObject().put(
+                        "realtimeInput",
+                        JSONObject().put(
+                            "video",
+                            JSONObject()
+                                .put("mimeType", "image/jpeg")
+                                .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                        )
+                    )
+                )
+                if (ok) {
+                    lastFrameHash = hash
+                    lastFrameAt = SystemClock.elapsedRealtime()
+                    framesSent += 1
+                    TomaLog.line(
+                        "LIVE", "video",
+                        "n=$framesSent | bytes=${bytes.size} | skipped=$framesSkipped | pkg=$pkg"
+                    )
                 }
             }
         }
@@ -717,6 +813,7 @@ object LiveSession {
                 if (LiveSession.mic == null) {
                     LiveSession.appCtx?.let { c -> LiveSession.scope.launch { LiveSession.startMic(c) } }
                 }
+                LiveSession.appCtx?.let { c -> LiveSession.startScreen(c) }
             }
             // استئناف
             o.optJSONObject("sessionResumptionUpdate")?.let {
@@ -781,8 +878,11 @@ object LiveSession {
                 TomaLog.line("LIVE", "tool", "id=$id | ${lines.take(80)}")
                 if (LiveSession.firstActionAt == 0L) LiveSession.firstActionAt = SystemClock.elapsedRealtime() - LiveSession.openAt
                 VoiceRunner.setPhase("act")
+                LiveSession.toolBusy = true
                 val ctx = LiveSession.appCtx
                 val result = if (ctx == null) "مفيش سياق" else LiveSession.runBlockingLines(ctx, lines)
+                LiveSession.toolBusy = false
+                LiveSession.sendTextNext = true
                 val resp = JSONObject().put(
                     "toolResponse",
                     JSONObject().put(
