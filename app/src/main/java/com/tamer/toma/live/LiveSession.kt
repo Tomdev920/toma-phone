@@ -69,6 +69,10 @@ object LiveSession {
     private val seenCommands = java.util.Collections.synchronizedMap(LinkedHashMap<String, Long>())
     @Volatile var confirmed = false
     @Volatile var pendingVerb = ""
+    @Volatile var pendingLines = ""
+    @Volatile var pendingAt = 0L
+    @Volatile var pendingTurn = 0
+    @Volatile var turnCounter = 0
     private var ws: WebSocket? = null
     @Volatile var mic: AudioRecord? = null
     private var micSource = MediaRecorder.AudioSource.MIC
@@ -1288,9 +1292,27 @@ object LiveSession {
                         "energy=$energySeen | speaking=$speaking | mic=${mic != null}"
                     )
                 }
-                if (pendingVerb.isNotEmpty() && !speaking && LiveSession.isStrictConfirm(it)) {
+                if (pendingVerb.isNotEmpty() && LiveSession.isStrictConfirm(it)) {
+                    val verb = pendingVerb
+                    val lines = pendingLines
                     confirmed = true
-                    TomaLog.line("GATE", "confirmed", pendingVerb)
+                    pendingVerb = ""
+                    pendingLines = ""
+                    TomaLog.line("GATE", "confirmed", verb)
+                    // بننفّذ الأمر المعلّق مرة واحدة من غير ما نستنى الموديل يعيده
+                    if (lines.isNotBlank()) {
+                        val c = appCtx
+                        if (c != null) {
+                            enqueueLines(c, lines) { r ->
+                                TomaLog.line("GATE", "ran", "$verb | ${r.take(60)}")
+                            }
+                        }
+                    }
+                } else if (pendingVerb.isNotEmpty() && it.isNotBlank()) {
+                    // كلام مش تأكيد: البوابة بتتقفل والسكوت معناه لا
+                    TomaLog.line("GATE", "expired", "$pendingVerb | reason=declined")
+                    pendingVerb = ""
+                    pendingLines = ""
                 }
                 heardText = (heardText + it)
                 TomaLog.line("LIVE", "heard", it.take(160))
@@ -1347,9 +1369,16 @@ object LiveSession {
                 turnArmed = false
                 energySeen = false
                 armedPeak = 0
-                if (pendingVerb.isNotEmpty() && !confirmed) {
-                    TomaLog.line("GATE", "expired", pendingVerb)
-                    pendingVerb = ""
+                turnCounter += 1
+                if (pendingVerb.isNotEmpty() && turnCounter > pendingTurn) {
+                    val age = SystemClock.elapsedRealtime() - pendingAt
+                    if (age > 60_000) {
+                        TomaLog.line("GATE", "expired", "$pendingVerb | reason=timeout")
+                        pendingVerb = ""
+                        pendingLines = ""
+                    } else {
+                        TomaLog.line("GATE", "pending", "$pendingVerb | ttl=${(60_000 - age) / 1000}s")
+                    }
                 }
                 com.tamer.toma.voice.VoiceRunner.resetInstant()
                 VoiceRunner.setPhase("listen")
@@ -1404,8 +1433,11 @@ object LiveSession {
                 val danger = LiveSession.dangerousVerb(allLines)
                 if (danger != null && !LiveSession.confirmed) {
                     LiveSession.pendingVerb = danger
+                    LiveSession.pendingLines = allLines
+                    LiveSession.pendingAt = SystemClock.elapsedRealtime()
+                    LiveSession.pendingTurn = LiveSession.turnCounter
                     LiveSession.confirmed = false
-                    TomaLog.line("GATE", "ask", "$danger | ${allLines.take(50)}")
+                    TomaLog.line("GATE", "ask", "$danger | ttl=60s | ${allLines.take(50)}")
                     val askResponses = JSONArray()
                     validCalls.forEach { (cid, cname, _) ->
                         askResponses.put(
