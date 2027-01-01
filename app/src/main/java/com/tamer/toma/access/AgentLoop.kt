@@ -20,6 +20,15 @@ object AgentLoop {
     private const val MAX_STEPS = 5
     /** لو شجرة الـaccessibility فيها أقل من كده عناصر مفيدة، بنشغّل OCR. */
     private const val OCR_TRIGGER_MIN = 12
+
+    /** بصمة بسيطة للشاشة: الباكدج + نصوص العناصر + حدودها. بتتغيّر لما الشاشة تتحرك فعلًا. */
+    private fun signature(svc: TomaAccessibilityService, elements: List<UiElement>): String {
+        val sb = StringBuilder(svc.currentPackage())
+        for (e in elements.take(40)) {
+            sb.append('|').append(e.label.take(30)).append('@').append(e.bounds.top).append(',').append(e.bounds.left)
+        }
+        return sb.toString()
+    }
     private const val SETTLE_MS = 400L
 
     /**
@@ -56,6 +65,7 @@ object AgentLoop {
         val apps = AppIndex.all(ctx.packageManager)
         // القايمة بتتبعت في أول خطوة بس، أو لما الموديل يطلبها. بعد كده وزنها مش نافع.
         var appsMode = "first"
+        var noChangeStreak = 0
         for (step in 1..MAX_STEPS) {
             // أمر جديد بييجي → الأمر القديم بيتلغي ومش بنكمّل خطواته
             if (!currentCoroutineContext().isActive) {
@@ -94,6 +104,8 @@ object AgentLoop {
             }
             lastSay = plan.say
             TomaLog.line("PLAN", plan.action, "index=${plan.index} | pkg=${plan.pkg} | ${plan.say.take(60)}")
+            val beforeSig = signature(svc, elements)
+            var actionDesc = plan.action
             when (plan.action) {
                 "done" -> return@withContext Result(true, plan.say.ifBlank { "خلصت" }, step)
                 "fail" -> return@withContext Result(false, plan.say.ifBlank { "مش لاقي اللي إنت عايزه على الشاشة" }, step)
@@ -141,12 +153,46 @@ object AgentLoop {
                     svc.goBack()
                     history.add("رجعت لورا")
                 }
+                "type" -> {
+                    val txt = plan.text
+                    if (txt.isEmpty()) {
+                        history.add("كتابة → من غير نص")
+                        return@withContext Result(false, "الموديل مادّانيش نص أكتبه", step)
+                    }
+                    val ok = svc.setText(plan.index, txt)
+                    history.add("كتبت «${txt.take(30)}» → ${if (ok) "اتكتب" else "الخانة مش موجودة أو رفضت"}")
+                    if (!ok) return@withContext Result(false, "مقدرتش أكتب في الخانة", step)
+                }
+                "enter" -> {
+                    val ok = svc.imeEnter()
+                    history.add("دست إرسال/بحث → ${if (ok) "تم" else "مفيش زرار إرسال في الخانة"}")
+                    if (!ok) return@withContext Result(false, "مفيش زرار إرسال أو بحث في الشاشة دي", step)
+                }
                 else -> history.add("${plan.action} → أكشن مش معروف")
             }
             if (appsMode == "first") appsMode = "none"
             // بعد أي أكشن: بنستنى الشاشة تبقى مقروءة بدل ما نسأل الموديل على شاشة فاضية
             awaitScreen(svc, null, 1200L)
             delay(SETTLE_MS)
+            // «تم» معناها الشاشة اتحركت فعلًا، مش إن النداء ما رماش استثناء
+            val afterElements = svc.dumpScreen()
+            svc.setElements(afterElements)
+            val afterSig = signature(svc, afterElements)
+            if (afterSig == beforeSig) {
+                noChangeStreak += 1
+                TomaLog.line("SCREEN", "no-change", "step=$step | $actionDesc | streak=$noChangeStreak")
+                history.add("الشاشة ما اتغيرتش بعد «$actionDesc» — متكرّرش نفس الحاجة")
+                if (noChangeStreak >= 2) {
+                    return@withContext Result(
+                        false,
+                        "الشاشة مش بتتغير — وقفت بدل ما أفضل أدوس على نفس الحاجة",
+                        step
+                    )
+                }
+            } else {
+                noChangeStreak = 0
+                history.add("الشاشة اتغيرت بعد «$actionDesc»")
+            }
         }
         Result(false, lastSay.ifBlank { "وصلت لآخر خطوة مسموحة من غير ما أخلص" }, MAX_STEPS)
     }

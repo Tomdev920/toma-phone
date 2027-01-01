@@ -133,6 +133,103 @@ class TomaAccessibilityService : AccessibilityService() {
         return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
     }
 
+    /**
+     * كتابة نص في خانة: ACTION_SET_TEXT الأول، ولو الخانة رفضت → تركيز + حافظة + لصق.
+     * index = -1 يعني الخانة اللي عليها المؤشر.
+     */
+    fun setText(index: Int, text: String): Boolean {
+        val target = findEditable(index)
+        if (target == null) {
+            TomaLog.line("TYPE", "no-field", "index=$index")
+            return false
+        }
+        val args = android.os.Bundle().apply {
+            putCharSequence(
+                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                text
+            )
+        }
+        val set = runCatching {
+            target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }.getOrDefault(false)
+        TomaLog.line("TYPE", "set-text", "index=$index | ok=$set | chars=${text.length}")
+        if (set) return true
+        // بديل: نركّز الخانة ونلصق من الحافظة
+        return runCatching {
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("toma", text))
+            val pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            TomaLog.line("TYPE", "paste", "index=$index | ok=$pasted")
+            pasted
+        }.getOrDefault(false)
+    }
+
+    /** زرار الإرسال/البحث في الكيبورد. بيرجّع false لو مفيش خانة بتقبله. */
+    fun imeEnter(): Boolean {
+        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        val onFocused = runCatching {
+            focused?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+        }.getOrDefault(false)
+        if (onFocused) {
+            TomaLog.line("TYPE", "ime-enter", "focused=true")
+            return true
+        }
+        val root = runCatching { rootInActiveWindow }.getOrNull()
+        val node = root?.let { findImeNode(it, 0) }
+        val ok = runCatching {
+            node?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+        }.getOrDefault(false)
+        TomaLog.line("TYPE", "ime-enter", "focused=false | tree=$ok")
+        return ok
+    }
+
+    private fun findImeNode(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        if (depth > 30) return null
+        val supports = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_IME_ENTER }
+        if (supports) return node
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            findImeNode(child, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
+    /** بيدوّر على خانة كتابة: بالرقم من آخر قايمة، وإلا اللي عليها المؤشر. */
+    private fun findEditable(index: Int): AccessibilityNodeInfo? {
+        val el = if (index >= 0) lastElements.getOrNull(index) else null
+        val root = runCatching { rootInActiveWindow }.getOrNull()
+        if (el != null && root != null) {
+            val byBounds = findNodeAt(root, el.bounds.centerX(), el.bounds.centerY(), 0)
+            if (byBounds != null && byBounds.isEditable) return byBounds
+        }
+        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (focused != null && focused.isEditable) return focused
+        return if (root != null) findFirstEditable(root, 0) else null
+    }
+
+    private fun findNodeAt(node: AccessibilityNodeInfo, x: Int, y: Int, depth: Int): AccessibilityNodeInfo? {
+        if (depth > 30) return null
+        val r = android.graphics.Rect()
+        node.getBoundsInScreen(r)
+        if (!r.contains(x, y)) return null
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            findNodeAt(child, x, y, depth + 1)?.let { return it }
+        }
+        return node
+    }
+
+    private fun findFirstEditable(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        if (depth > 30) return null
+        if (node.isEditable) return node
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            findFirstEditable(child, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
     fun goBack(): Boolean =
         runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)
 

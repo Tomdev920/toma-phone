@@ -29,7 +29,8 @@ object Planner {
         val index: Int,
         val pkg: String,
         val direction: String,
-        val say: String
+        val say: String,
+        val text: String = ""
     )
 
     /** نجاح أو فشل بسبب مكتوب — مفيش صندوق أسود. */
@@ -58,6 +59,9 @@ object Planner {
         الأكشنات المسموحة:
         - open_app: تفتح تطبيق. اختار الباكدج من قايمة التطبيقات اللي تحت وحطه في package.
         - list_apps: لو محتاج قايمة التطبيقات كاملة (بتتبعتلك في الرد اللي بعده).
+        - type: تكتب نص في خانة. حط النص في text، ورقم الخانة في index لو عارفها
+          (لو سبتها فاضية بيكتب في الخانة اللي عليها المؤشر).
+        - enter: تدوس زرار الإرسال/البحث في الكيبورد (بعد ما تكتب في خانة بحث أو رسالة).
         - tap: تدوس على عنصر موجود في القايمة. حط رقمه في index.
         - scroll: تعمل سكرول. direction = "down" أو "up".
         - back: ترجع لورا.
@@ -66,6 +70,7 @@ object Planner {
 
         قواعد:
         - اختار رقم عنصر من قايمة الشاشة بس، وباكدج من قايمة التطبيقات بس.
+        - لو الشاشة ما اتغيرتش بعد أكشن، متكرّرش نفس الأكشن — جرّب حاجة تانية أو قول fail.
         - ممنوع تخترع رقم أو باكدج مش موجود في القوايم.
         - لو مفيش عنصر بيطابق الطلب، ارجّع fail وقول السبب في say.
         - متختارش عنصر مالوش علاقة. متدوسش على "إعلان" أو "إغلاق" من نفسك.
@@ -103,8 +108,9 @@ object Planner {
                 "properties",
                 JSONObject()
                     .put("action", JSONObject().put("type", "STRING")
-                        .put("enum", JSONArray(listOf("open_app", "tap", "scroll", "back", "list_apps", "done", "fail"))))
+                        .put("enum", JSONArray(listOf("open_app", "tap", "scroll", "back", "type", "enter", "list_apps", "done", "fail"))))
                     .put("index", JSONObject().put("type", "INTEGER"))
+                    .put("text", JSONObject().put("type", "STRING"))
                     .put("package", JSONObject().put("type", "STRING"))
                     .put("direction", JSONObject().put("type", "STRING"))
                     .put("say", JSONObject().put("type", "STRING"))
@@ -203,7 +209,8 @@ object Planner {
                         index = o.optInt("index", -1),
                         pkg = o.optString("package", "").ifEmpty { o.optString("app", "") },
                         direction = o.optString("direction", "down"),
-                        say = o.optString("say", "")
+                        say = o.optString("say", ""),
+                        text = o.optString("text", "")
                     )
                 )
             }
