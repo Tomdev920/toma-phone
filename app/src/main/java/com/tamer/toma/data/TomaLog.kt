@@ -109,7 +109,7 @@ object TomaLog {
             writer?.close()
             val f = logFile
             if (f != null) f.writeText("")
-            writer = f?.bufferedWriter(Charsets.UTF_8, append = true)
+            writer = f?.let { java.io.BufferedWriter(java.io.OutputStreamWriter(java.io.FileOutputStream(it, true), Charsets.UTF_8)) }
         }
     }
 
