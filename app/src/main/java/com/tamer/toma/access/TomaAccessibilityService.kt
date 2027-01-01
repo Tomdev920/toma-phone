@@ -159,7 +159,6 @@ class TomaAccessibilityService : AccessibilityService() {
         val before = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
         if (before == null) {
             runCatching { target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
-            runCatching { target.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
             Thread.sleep(250)
         }
         val focusedNow = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
@@ -229,7 +228,17 @@ class TomaAccessibilityService : AccessibilityService() {
         }
         val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
         if (focused != null && focused.isEditable) return focused
-        return if (root != null) findFirstEditable(root, 0) else null
+        if (root != null) findFirstEditable(root, 0)?.let { return it }
+        // الخانة ممكن تكون في نافذة تانية (شاشة بحث/كيبورد) — بنلف على كل النوافذ
+        val wins = runCatching { windows }.getOrNull().orEmpty()
+        for (w in wins) {
+            val r = runCatching { w.root }.getOrNull() ?: continue
+            findFirstEditable(r, 0)?.let {
+                TomaLog.line("TYPE", "field-window", "win=${w.title?.take(20)}")
+                return it
+            }
+        }
+        return null
     }
 
     private fun findNodeAt(node: AccessibilityNodeInfo, x: Int, y: Int, depth: Int): AccessibilityNodeInfo? {

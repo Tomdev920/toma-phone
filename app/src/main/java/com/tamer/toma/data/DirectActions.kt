@@ -240,21 +240,6 @@ object DirectActions {
         return if (runCatching { s.tapElement(hit.index) }.getOrDefault(false)) hit.label else null
     }
 
-    /**
-     * ساعة سامسونج مش بتنفّذ ACTION_SET_ALARM في السكات، وبعض الأجهزة بتفتح المحرر بس.
-     * فبعد ما نفتح المحرر على الوقت، بندوس «حفظ» بنفسنا، وبعدها بنقرا القايمة ونتأكد.
-     */
-    private fun saveInEditor(ctx: Context): Boolean {
-        Thread.sleep(1200)
-        val hit = tapLabel("حفظ", "Save", "تم", "OK", "Done")
-        if (hit != null) {
-            Thread.sleep(900)
-            return true
-        }
-        TomaLog.line("ALARMUI", "no-save", "fg=${foregroundPkg()} | els=${runCatching { svc()?.dumpScreen()?.size }.getOrNull()}")
-        return false
-    }
-
     private fun setAlarm(ctx: Context, p: Planner.Plan): Res {
         val h = p.hour
         val m = p.minute.coerceAtLeast(0)
@@ -270,28 +255,23 @@ object DirectActions {
         if (!resolvable) {
             return Res(false, "مفيش تطبيق على الجهاز بياخد أمر المنبه — أندرويد مش شايف ساعة ترد على الطلب ده")
         }
-
-        // ١) نجرب الطلب الصامت — لو ظبط يبقى خلاص
-        if (open(ctx, Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, true))) {
-            if (waitAlarm(ctx, h, m, 6)) {
-                return Res(true, "ظبطت منبه ${hhm(h, m)} — والجهاز أكّده في قايمة المنبهات")
-            }
+        // نفس طريقة 0.16.0: طلب صامت، وبعده قراءة القايمة عشان مانكدبش
+        if (!open(ctx, Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, true))) {
+            return Res(false, "مفيش تطبيق منبه على الجهاز ياخد الأمر")
         }
-
-        // ٢) سامسونج: بنفتح المحرر على الوقت وندوس حفظ بنفسنا
-        if (open(ctx, Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, false))) {
-            if (saveInEditor(ctx) && waitAlarm(ctx, h, m, 8)) {
-                return Res(true, "ظبطت منبه ${hhm(h, m)} — حفظته من ساعة الجهاز وأكّده القايمة")
-            }
+        if (waitAlarm(ctx, h, m, 6)) {
+            return Res(true, "ظبطت منبه ${hhm(h, m)} — والجهاز أكّده في قايمة المنبهات")
         }
-
-        // ٣) لسه مش ظاهر: بنقول الحقيقة
-        val (formatted, trigger, _) = readNextAlarm(ctx)
-        TomaLog.line("NEXTV", "alarm-final", "want=${hhm(h, m)} | settings='${formatted.take(40)}' | trigger=$trigger")
-        return Res(
+        // مش ظاهر: بنفتح المحرر على نفس الوقت بدل ما نقول تم
+        val editor = Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        val fg = foregroundPkg()
+        val clockAlreadyOpen = fg.contains("clock") || fg.contains("deskclock")
+        val opened = if (clockAlreadyOpen) true else open(ctx, editor)
+        TomaLog.line("NEXTV", "alarm-editor", "fg=$fg | clockOpen=$clockAlreadyOpen | opened=$opened")
+        return if (opened) Res(
             false,
-            "مش قادر أظبط منبه ${hhm(h, m)} لوحدي على الجهاز ده — الساعة عندك بترفض الأمر المباشر. افتح الساعة وأنا هكمّل معاك"
-        )
+            "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة — فتحت لك ساعة الجهاز على ${hhm(h, m)}، دوس حفظ"
+        ) else Res(false, "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة")
     }
 
     // ---------- المؤقت ----------
