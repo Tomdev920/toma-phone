@@ -29,6 +29,19 @@ import kotlinx.coroutines.withContext
  */
 class TestActivity : ComponentActivity() {
 
+    /** الاختبار الآلي بيوصل للشاشة من هنا. */
+    companion object {
+        @Volatile
+        var current: TestActivity? = null
+    }
+
+    internal fun counters(): IntArray = intArrayOf(clicks, longPresses, dragStartX, dragEndX)
+    internal fun views() = arrayOf<View>(btn, fieldA, fieldB, plain, longTarget, dragView, hStrip, vList)
+    internal fun setScreenB(on: Boolean) {
+        screenB.visibility = if (on) View.VISIBLE else View.GONE
+    }
+    internal fun screenBVisible(): Boolean = screenB.visibility == View.VISIBLE
+
     private var clicks = 0
     private var longPresses = 0
     private var dragEndX = -1
@@ -49,6 +62,7 @@ class TestActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        current = this
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
@@ -171,6 +185,11 @@ class TestActivity : ComponentActivity() {
                 }
             }
         })
+    }
+
+    override fun onDestroy() {
+        if (current === this) current = null
+        super.onDestroy()
     }
 
     override fun onPause() {

@@ -12,6 +12,7 @@ android {
     applicationId = "com.tamer.toma"
     minSdk = 30
     targetSdk = 36
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     versionCode = 21
     versionName = "0.19.0"
     resourceConfigurations += listOf("ar", "en")
@@ -71,4 +72,7 @@ dependencies {
   // OCR على الجهاز: PaddleOCR PP-OCRv5 (det + عربي) على ONNX Runtime
   implementation("com.microsoft.onnxruntime:onnxruntime-mobile:1.18.0")
   debugImplementation(libs.androidx.compose.ui.tooling.preview)
+  androidTestImplementation("androidx.test.ext:junit:1.2.1")
+  androidTestImplementation("androidx.test:runner:1.6.2")
+  androidTestImplementation("androidx.test:core:1.6.1")
 }
