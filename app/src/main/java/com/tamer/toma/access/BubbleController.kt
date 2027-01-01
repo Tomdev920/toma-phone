@@ -32,7 +32,7 @@ import kotlin.math.abs
  */
 object BubbleController {
 
-    private var view: TextView? = null
+    private var view: android.view.View? = null
     private var params: WindowManager.LayoutParams? = null
     private var panel: TextView? = null
     private var panelParams: WindowManager.LayoutParams? = null
