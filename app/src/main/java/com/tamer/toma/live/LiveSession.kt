@@ -38,6 +38,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object LiveSession {
 
+    private const val DEFAULT_MODEL = "gemini-4-live"
+
     private const val WS_BASE =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     private const val MIC_RATE = 16_000
@@ -131,7 +133,13 @@ object LiveSession {
             "LIVE", "model",
             "${hit?.id ?: "none"} | live=${models.count { it.bidi }} | total=${models.size}"
         )
-        return hit?.id
+        if (hit != null) return hit.id
+        // القايمة نفسها مش راجعة → بنجرب الافتراضي المعروف
+        if (models.isEmpty()) {
+            TomaLog.line("LIVE", "model", "القايمة مش راجعة — بجرب $DEFAULT_MODEL")
+            return DEFAULT_MODEL
+        }
+        return null
     }
 
     // ---------- الصوت ----------
