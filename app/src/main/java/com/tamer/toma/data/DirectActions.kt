@@ -146,6 +146,37 @@ object DirectActions {
         return Triple(formatted, trigger, who)
     }
 
+    /**
+     * 1 = المنبه موجود، 0 = مش قادر أتأكد، -1 = متأكد إنه مش موجود.
+     * -1 بتتحسب بس لما «أقرب منبه» يبقى بعد الوقت المطلوب — ساعتها لو المطلوب
+     * كان موجود كان هو اللي جاي.
+     */
+    private fun alarmState(ctx: Context, hour: Int, minute: Int): Int {
+        val (formatted, trigger, _) = readNextAlarm(ctx)
+        val txt = normDigits(formatted)
+        val nums = Regex("(\\d{1,2})\\s*[:.]\\s*(\\d{2})").findAll(txt).map {
+            it.groupValues[1].toInt() to it.groupValues[2].toInt()
+        }.toList()
+        val textHit = nums.any { (h, m) -> m == minute && (h == hour || (h % 12) == (hour % 12) && h in 1..12) }
+        var clockHit = false
+        if (trigger > 0) {
+            val c = Calendar.getInstance().apply { timeInMillis = trigger }
+            clockHit = c.get(Calendar.MINUTE) == minute &&
+                (c.get(Calendar.HOUR_OF_DAY) == hour || c.get(Calendar.HOUR) % 12 == hour % 12)
+        }
+        if (textHit || clockHit) return 1
+        // الوقت المطلوب كـepoch (المرة الجاية)
+        val want = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+        val state = if (trigger in 1 until want) -1 else 0
+        TomaLog.line("NEXTV", "alarm-state", "want=${hhm(hour, minute)} | next=$trigger | settings='${txt.take(30)}' | state=$state")
+        return state
+    }
+
     /** بيشوف هل المنبه المطلوب ظاهر فعلًا في النظام. */
     private fun alarmVisible(ctx: Context, hour: Int, minute: Int): Boolean {
         val (formatted, trigger, _) = readNextAlarm(ctx)
@@ -222,7 +253,7 @@ object DirectActions {
     private fun waitAlarm(ctx: Context, h: Int, m: Int, tries: Int): Boolean {
         for (i in 0 until tries) {
             if (i > 0) Thread.sleep(400)
-            if (alarmVisible(ctx, h, m)) return true
+            if (alarmState(ctx, h, m) == 1) return true
         }
         return false
     }
@@ -268,10 +299,17 @@ object DirectActions {
         val clockAlreadyOpen = fg.contains("clock") || fg.contains("deskclock")
         val opened = if (clockAlreadyOpen) true else open(ctx, editor)
         TomaLog.line("NEXTV", "alarm-editor", "fg=$fg | clockOpen=$clockAlreadyOpen | opened=$opened")
+        val state = alarmState(ctx, h, m)
+        val notFound = state == -1
         return if (opened) Res(
             false,
-            "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة — فتحت لك ساعة الجهاز على ${hhm(h, m)}، دوس حفظ"
-        ) else Res(false, "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة")
+            if (notFound) "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة — فتحت لك ساعة الجهاز على ${hhm(h, m)}، دوس حفظ"
+            else "أندرويد قبل الطلب ومش قادر أأكد إن منبه ${hhm(h, m)} اتسجل — فتحت لك ساعة الجهاز على ${hhm(h, m)}، دوس حفظ"
+        ) else Res(
+            false,
+            if (notFound) "أندرويد قبل الطلب بس مش لاقي منبه ${hhm(h, m)} في القايمة"
+            else "أندرويد قبل الطلب ومش قادر أأكد إن منبه ${hhm(h, m)} اتسجل — افتح الساعة وشوف"
+        )
     }
 
     // ---------- المؤقت ----------
@@ -352,12 +390,55 @@ object DirectActions {
 
     // ---------- المكالمة والرسالة ----------
 
+    /** آخر اقتراحات لما الاسم ما يتلاقاش — بتتعرض في الرد بدل «مش لاقي» وخلاص. */
+    @Volatile private var suggestions: List<String> = emptyList()
+
+    /** توحيد الاسم: من غير إيموجي ولا تشكيل، وألف ويا وتاء مربوطة متساويين. */
+    private fun normName(s: String): String {
+        val t = StringBuilder()
+        for (ch in s.lowercase()) {
+            when {
+                ch in '\u064B'..'\u065F' -> Unit                 // تشكيل
+                ch == '\u0640' -> Unit                             // تطويل
+                ch == 'أ' || ch == 'إ' || ch == 'آ' -> t.append('ا')
+                ch == 'ى' -> t.append('ي')
+                ch == 'ة' -> t.append('ه')
+                ch.isLetterOrDigit() || ch == ' ' -> t.append(ch)
+                else -> t.append(' ')                               // إيموجي ورموز
+            }
+        }
+        return t.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun allContacts(ctx: Context): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        runCatching {
+            ctx.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null, null, null
+            )?.use { c ->
+                while (c.moveToNext() && out.size < 3000) {
+                    val name = c.getString(0)?.trim().orEmpty()
+                    val num = c.getString(1)?.filter { it.isDigit() || it == '+' }.orEmpty()
+                    if (name.isNotEmpty() && num.length >= 5) out.add(name to num)
+                }
+            }
+        }.onFailure { TomaLog.line("CONTACTS", "query-failed", "${it.message ?: ""}") }
+        return out
+    }
+
     private fun resolveNumber(ctx: Context, p: Planner.Plan): Pair<String, Boolean>? {
         val raw = p.number.trim().ifEmpty { p.contact.trim() }
         if (raw.isEmpty()) return null
         val digits = raw.filter { it.isDigit() || it == '+' }
         if (digits.length >= 5) return digits to true
         if (!has(ctx, Manifest.permission.READ_CONTACTS)) return raw to false
+
+        // ١) بحث أندرويد المباشر
         val uri = Uri.withAppendedPath(
             ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI,
             Uri.encode(raw)
@@ -373,7 +454,24 @@ object DirectActions {
                     if (!num.isNullOrBlank()) return num to true
                 }
             }
-        }.onFailure { TomaLog.line("DIRECT", "contacts-failed", "${it.message ?: ""}") }
+        }.onFailure { TomaLog.line("CONTACTS", "filter-failed", "${it.message ?: ""}") }
+
+        // ٢) مطابقة موحّدة على كل الأسماء: ماما = Mama❤️ بعد شيل الإيموجي والتشكيل
+        val target = normName(raw)
+        val all = allContacts(ctx)
+        all.firstOrNull { normName(it.first) == target }?.let {
+            TomaLog.line("CONTACTS", "exact", "'${it.first}' → ${it.second}")
+            return it.second to true
+        }
+        all.firstOrNull {
+            val n = normName(it.first)
+            n.isNotEmpty() && (n.contains(target) || target.contains(n))
+        }?.let {
+            TomaLog.line("CONTACTS", "contains", "'${it.first}' → ${it.second}")
+            return it.second to true
+        }
+        suggestions = all.map { it.first }.distinct().take(3)
+        TomaLog.line("CONTACTS", "miss", "q='$raw' | norm='$target' | total=${all.size} | near=$suggestions")
         return raw to false
     }
 
@@ -382,7 +480,12 @@ object DirectActions {
         val (num, resolved) = found
         if (!resolved && num.any { it.isLetter() }) {
             need(ctx, Manifest.permission.READ_CONTACTS)?.let { return it }
-            return Res(false, "مش لاقي «$num» في جهات الاتصال")
+            val near = suggestions.joinToString("، ")
+            return Res(
+                false,
+                if (near.isBlank()) "مش لاقي «$num» في جهات الاتصال"
+                else "مش لاقي «$num» في جهات الاتصال — أقرب أسماء: $near"
+            )
         }
         need(ctx, Manifest.permission.CALL_PHONE)?.let { return it }
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -413,7 +516,12 @@ object DirectActions {
         val (num, resolved) = found
         if (!resolved && num.any { it.isLetter() }) {
             need(ctx, Manifest.permission.READ_CONTACTS)?.let { return it }
-            return Res(false, "مش لاقي «$num» في جهات الاتصال")
+            val near = suggestions.joinToString("، ")
+            return Res(
+                false,
+                if (near.isBlank()) "مش لاقي «$num» في جهات الاتصال"
+                else "مش لاقي «$num» في جهات الاتصال — أقرب أسماء: $near"
+            )
         }
         need(ctx, Manifest.permission.SEND_SMS)?.let { return it }
 
@@ -470,17 +578,24 @@ object DirectActions {
         if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         val handler = runCatching { ctx.packageManager.resolveActivity(intent, 0) }.getOrNull()
+        TomaLog.line("NEXTV", "url-resolve", "url=$url | handler=${handler?.activityInfo?.packageName ?: "none"}")
         if (handler == null) return Res(false, "مفيش تطبيق على الجهاز يفتح الرابط ده")
         val before = foregroundPkg()
-        if (!open(ctx, intent)) return Res(false, "مقدرتش أفتح الرابط")
-        Thread.sleep(1200)
-        val after = foregroundPkg()
-        TomaLog.line("NEXTV", "url", "url=$url | before=$before | after=$after")
-        return when {
-            after.isNotEmpty() && after != before -> Res(true, "فتحت الرابط في ${after.substringAfterLast('.')}")
-            before.isEmpty() && after.isEmpty() -> Res(true, "فتحت الرابط — مقدرتش أتأكد من الشاشة (خدمة الوصول مقفولة)")
-            else -> Res(false, "طلبت فتح الرابط بس الشاشة ما اتغيرتش")
+        val fired = open(ctx, intent)
+        TomaLog.line("NEXTV", "url-fired", "url=$url | fired=$fired | before=$before")
+        if (!fired) return Res(false, "مقدرتش أفتح الرابط — أندرويد رفض الطلب")
+        // المتصفح بياخد وقت يفتح، والباكدج ممكن يفضل زي ما هو لو المتصفح كان مفتوح
+        for (i in 0 until 5) {
+            Thread.sleep(500)
+            val now = foregroundPkg()
+            if (now.isNotEmpty() && now != before) {
+                TomaLog.line("NEXTV", "url", "url=$url | after=$now | ${(i + 1) * 500}ms")
+                return Res(true, "فتحت الرابط في ${now.substringAfterLast('.')}")
+            }
         }
+        TomaLog.line("NEXTV", "url", "url=$url | after=${foregroundPkg()} | unchanged")
+        // الإنتنت اتبعت وفيه تطبيق بياخده — «الشاشة ما اتغيرتش» مش دليل إنه فشل
+        return Res(true, "فتحت الرابط — ومش شايف تغيير في الشاشة، لو مفتحش قولي")
     }
 
     private fun media(ctx: Context, p: Planner.Plan): Res {

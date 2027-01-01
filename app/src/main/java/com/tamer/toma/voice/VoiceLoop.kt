@@ -48,6 +48,7 @@ object VoiceLoop {
         ctx?.let { Prefs.setContinuous(it, false) }
         VoiceController.stopListening()
         VoiceController.stopSpeaking()
+        VoiceRunner.cancel("الحلقة اتقفلت: $reason")
         VoiceRunner.setListening(false)
         TomaVoiceService.stop(ctx)
         TomaLog.line("LOOP", "stop", reason.take(60))

@@ -11,7 +11,7 @@ import org.json.JSONObject
 object RecentCommands {
     private const val FILE = "toma_recent"
     private const val KEY = "list"
-    private const val MAX = 3
+    private const val MAX = 2
 
     data class Entry(val q: String, val say: String, val ok: Boolean)
 
@@ -70,7 +70,8 @@ object RecentCommands {
         val all = list(ctx)
         if (all.isEmpty()) return ""
         return all.mapIndexed { i, e ->
-            "${i + 1}) طلب: ${e.q} → ${if (e.ok) "اتنفّذ" else "وقف"}: ${e.say}"
+            val line = "${i + 1}) ${e.q.take(50)} → ${if (e.ok) "تم" else "وقف"}: ${e.say.take(60)}"
+            line.replace("\n", " ").take(120)
         }.joinToString("\n")
     }
 }

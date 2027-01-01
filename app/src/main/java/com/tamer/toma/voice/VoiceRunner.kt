@@ -67,6 +67,15 @@ object VoiceRunner {
         state.value = state.value.copy(listening = false)
     }
 
+    /** بيلغي الأمر اللي شغال فعلًا — مش بس بيعلّم الحلقة إنها وقفت. */
+    fun cancel(reason: String) {
+        runJob?.cancel()
+        runJob = null
+        seq += 1
+        state.value = state.value.copy(busy = false)
+        TomaLog.line("CMD", "cancel", reason.take(60))
+    }
+
     fun setListening(v: Boolean) {
         state.value = state.value.copy(listening = v)
     }

@@ -142,8 +142,15 @@ class TomaAccessibilityService : AccessibilityService() {
      * مفيش رجوع لأول خانة في الشاشة: لو العنصر مش خانة، بنرجّع خطأ.
      */
     fun typeInto(index: Int, text: String): Boolean {
-        val target = resolveField(index) ?: return false
-        return writeTo(target, index, text)
+        val started = System.currentTimeMillis()
+        val target = resolveField(index)
+        if (target == null) {
+            TomaLog.line("TYPE", "no-field", "index=$index | ${System.currentTimeMillis() - started}ms")
+            return false
+        }
+        val ok = writeTo(target, index, text)
+        TomaLog.line("TYPE", "result", "index=$index | ok=$ok | ${System.currentTimeMillis() - started}ms")
+        return ok
     }
 
     /** بيرجّع الخانة المطلوبة بالظبط، أو اللي عليها المؤشر لو index = -1. */
@@ -278,24 +285,42 @@ class TomaAccessibilityService : AccessibilityService() {
         return if (root != null) findFirstEditable(root, 0) else null
     }
 
+    /**
+     * بحث في الشجرة بميزانية: كل getChild نداء عبر العمليات، وشجرة واتساب ممكن
+     * تكون آلاف العقد. من غير سقف، الكتابة كانت بتقعد ثواني من غير أي سطر في اللوج.
+     */
     private fun findNodeAt(node: AccessibilityNodeInfo, x: Int, y: Int, depth: Int): AccessibilityNodeInfo? {
-        if (depth > 30) return null
+        val budget = intArrayOf(1500)
+        return walkTo(node, x, y, depth, budget)
+    }
+
+    private fun walkTo(node: AccessibilityNodeInfo, x: Int, y: Int, depth: Int, budget: IntArray): AccessibilityNodeInfo? {
+        if (depth > 30 || budget[0] <= 0) return null
+        budget[0] -= 1
         val r = android.graphics.Rect()
-        node.getBoundsInScreen(r)
+        if (runCatching { node.getBoundsInScreen(r) }.isFailure) return null
         if (!r.contains(x, y)) return null
-        for (i in 0 until node.childCount) {
+        val n = runCatching { node.childCount }.getOrDefault(0)
+        for (i in 0 until n) {
+            if (budget[0] <= 0) break
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-            findNodeAt(child, x, y, depth + 1)?.let { return it }
+            walkTo(child, x, y, depth + 1, budget)?.let { return it }
         }
         return node
     }
 
-    private fun findFirstEditable(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
-        if (depth > 30) return null
-        if (node.isEditable) return node
-        for (i in 0 until node.childCount) {
+    private fun findFirstEditable(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? =
+        firstEditable(node, depth, intArrayOf(1500))
+
+    private fun firstEditable(node: AccessibilityNodeInfo, depth: Int, budget: IntArray): AccessibilityNodeInfo? {
+        if (depth > 30 || budget[0] <= 0) return null
+        budget[0] -= 1
+        if (runCatching { node.isEditable }.getOrDefault(false)) return node
+        val n = runCatching { node.childCount }.getOrDefault(0)
+        for (i in 0 until n) {
+            if (budget[0] <= 0) break
             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-            findFirstEditable(child, depth + 1)?.let { return it }
+            firstEditable(child, depth + 1, budget)?.let { return it }
         }
         return null
     }

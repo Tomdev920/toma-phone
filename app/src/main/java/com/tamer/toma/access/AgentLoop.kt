@@ -112,6 +112,10 @@ object AgentLoop {
             val fgPkg = svc?.currentPackage().orEmpty()
             val fgLabel = AppIndex.labelOf(appCtx.packageManager, fgPkg)
             val foreground = if (fgPkg.isBlank()) "" else "$fgLabel ($fgPkg)"
+            if (!currentCoroutineContext().isActive) {
+                TomaLog.line("CMD", "cancelled", "الأمر اتلغى قبل ما نسأل الموديل — خطوة $step")
+                return@withContext Result(false, "اتلغى", step)
+            }
             val planned = Planner.plan(
                 appCtx, request, appsText, screenText, history,
                 foreground = foreground,
@@ -121,6 +125,10 @@ object AgentLoop {
             val plan = when (planned) {
                 is Planner.PlanResult.Err -> return@withContext Result(false, planned.message, step)
                 is Planner.PlanResult.Ok -> planned.plan
+            }
+            if (!currentCoroutineContext().isActive) {
+                TomaLog.line("CMD", "cancelled", "الأمر اتلغى بعد رد الموديل — مش هننفّذ ${plan.action}")
+                return@withContext Result(false, "اتلغى", step)
             }
             lastSay = plan.say
             TomaLog.line("PLAN", plan.action, "index=${plan.index} | pkg=${plan.pkg} | ${plan.say.take(60)}")
@@ -143,6 +151,7 @@ object AgentLoop {
             TomaLog.line("PATH", "screen", "${plan.action} | step=$step")
             val beforeSig = signature(s.currentPackage(), elements)
             var actionDesc = plan.action
+            val actAt = System.currentTimeMillis()
             when (plan.action) {
                 "done" -> return@withContext Result(true, plan.say.ifBlank { "خلصت" }, step)
                 "fail" -> return@withContext Result(false, plan.say.ifBlank { "مش لاقي اللي إنت عايزه على الشاشة" }, step)
@@ -238,10 +247,15 @@ object AgentLoop {
                 }
                 else -> history.add("${plan.action} → أكشن مش معروف")
             }
+            TomaLog.line("ACT", plan.action, "done | ${System.currentTimeMillis() - actAt}ms")
             if (appsMode == "first") appsMode = "none"
             // بعد أي أكشن: بنستنى الشاشة تبقى مقروءة بدل ما نسأل الموديل على شاشة فاضية
             awaitScreen(s, null, 1200L)
             delay(SETTLE_MS)
+            if (!currentCoroutineContext().isActive) {
+                TomaLog.line("CMD", "cancelled", "الأمر اتلغى بعد «$actionDesc»")
+                return@withContext Result(false, "اتلغى", step)
+            }
             // «تم» معناها الشاشة اتحركت فعلًا، مش إن النداء ما رماش استثناء
             val afterElements = s.dumpScreen()
             s.setElements(afterElements)

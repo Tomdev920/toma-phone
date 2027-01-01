@@ -26,6 +26,7 @@ class TomaIme : InputMethodService() {
          */
         fun commit(node: AccessibilityNodeInfo, text: String): Boolean {
             val ime = instance ?: return false
+            if (!isReady()) return false
             if (!node.isEditable) return false
             val focused = runCatching { node.isFocused }.getOrDefault(false)
             if (!focused) return false
