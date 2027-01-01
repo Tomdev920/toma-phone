@@ -17,7 +17,7 @@ object VoiceLoop {
 
     /** كام مرة ورا بعض من غير كلام نقفل. */
     private const val MAX_SILENCE = 2
-    private const val AFTER_REPLY_MS = 350L
+    private const val AFTER_REPLY_MS = 150L
 
     private val STOP_WORDS = listOf("خلاص", "سلام", "كفايه", "كفاية", "بطل", "وقف", "اسكت", "كفى")
 
@@ -27,6 +27,8 @@ object VoiceLoop {
     private var turns = 0
     /** آخر نص جزئي — بنكمّل عليه لو الجلسة اتقطعت قبل آخر كلمة. */
     private var lastPartial = ""
+    /** آخر رد اتقال — عشان ما نسمعش نفسنا ونحسبه أمر. */
+    private var lastSpoken = ""
 
     fun isActive(): Boolean = active
 
@@ -74,6 +76,15 @@ object VoiceLoop {
             },
             onFinal = { raw ->
                 // بعض المرات النتيجة النهائية أقصر من آخر جزئي (آخر كلمة اتقطعت)
+                val heardNorm = raw.lowercase().trim()
+                // صدى كلامنا نفسه: بنتجاهله ونرجع نسمع
+                if (lastSpoken.isNotEmpty() && heardNorm.length > 6 && lastSpoken.contains(heardNorm)) {
+                    TomaLog.line("LOOP", "echo", "سمعت كلامي — اتجاهل: ${raw.take(40)}")
+                    lastSpoken = ""
+                    lastPartial = ""
+                    retry()
+                    return@startListening
+                }
                 val text = when {
                     raw.isBlank() -> lastPartial
                     lastPartial.length > raw.length && lastPartial.startsWith(raw) -> lastPartial
@@ -107,6 +118,7 @@ object VoiceLoop {
     /** الرد خلص — بنفتح المايك تاني بعد لحظة قصيرة. */
     private fun afterReply() {
         if (!active) return
+        lastSpoken = VoiceRunner.state.value.lastSay.lowercase().trim()
         main.postDelayed({ if (active) listen() }, AFTER_REPLY_MS)
     }
 

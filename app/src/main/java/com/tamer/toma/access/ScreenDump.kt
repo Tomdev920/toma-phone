@@ -36,7 +36,7 @@ data class UiElement(
 }
 
 object ScreenDump {
-    private const val MAX_ELEMENTS = 120
+    private const val MAX_ELEMENTS = 70
     private const val MAX_DEPTH = 40
 
     /** يمشي على الشجرة بالعرض ويرجّع العناصر المفيدة بس (اللي ليها نص أو وصف). */
@@ -83,7 +83,13 @@ object ScreenDump {
                 queue.add(child to depth + 1)
             }
         }
-        return out
+        // تقليم: الأهم الأول (خانة كتابة، وبعدها اللي بيتداس، وبعدها نص)،
+        // من غير ما نشيل أي خانة أو زرار حتى لو مفيهوش نص. والترقيم بيتحسب من جديد.
+        val pruned = out.distinctBy { "${it.label}|${it.bounds.left},${it.bounds.top}" }
+            .sortedWith(compareBy({ if (it.editable) 0 else if (it.clickable) 1 else 2) }, compareBy { it.bounds.top })
+            .take(MAX_ELEMENTS)
+            .mapIndexed { i, e -> e.copy(index = i) }
+        return pruned
     }
 
     fun render(elements: List<UiElement>): String =

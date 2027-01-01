@@ -10,6 +10,9 @@ import android.content.pm.PackageManager
  */
 object AppIndex {
 
+    private const val FILE = "apps.json"
+    private const val TTL_MS = 12 * 60 * 60_000L
+
     data class App(val pkg: String, val label: String)
 
     @Volatile
@@ -19,10 +22,39 @@ object AppIndex {
 
     private const val COMPACT_LIMIT = 40
 
-    fun all(pm: PackageManager): List<App> {
-        val now = System.currentTimeMillis()
-        val cached = cache
-        if (cached != null && now - cacheAt < 5 * 60_000L) return cached
+    /** من الذاكرة أو القرص — من غير أي مسح، عشان أول أمر مايستناش ٥ ثواني. */
+    fun cached(ctx: android.content.Context): List<App> {
+        cache?.let { return it }
+        val f = ctx.filesDir.resolve(FILE)
+        if (!f.exists()) return emptyList()
+        val list = runCatching {
+            val arr = org.json.JSONArray(f.readText())
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                App(o.optString("pkg"), o.optString("label"))
+            }
+        }.getOrDefault(emptyList())
+        if (list.isNotEmpty()) cache = list
+        return list
+    }
+
+    /** مسح القايمة في الخلفية وكتابتها على القرص — مش بيعطّل أي أمر. */
+    fun refreshAsync(ctx: android.content.Context) {
+        val app = ctx.applicationContext
+        Thread {
+            val started = System.currentTimeMillis()
+            val list = scan(app.packageManager)
+            val took = System.currentTimeMillis() - started
+            runCatching {
+                val arr = org.json.JSONArray()
+                list.forEach { arr.put(org.json.JSONObject().put("pkg", it.pkg).put("label", it.label)) }
+                app.filesDir.resolve(FILE).writeText(arr.toString())
+            }.onFailure { TomaLog.line("APPS", "cache-fail", "${it.message ?: ""}") }
+            TomaLog.line("APPS", "refresh", "count=${list.size} | ${took}ms | disk=ok")
+        }.start()
+    }
+
+    private fun scan(pm: PackageManager): List<App> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val list = ArrayList<App>()
         runCatching {
@@ -32,7 +64,14 @@ object AppIndex {
                 list.add(App(pkg, label.ifBlank { pkg }))
             }
         }
-        val unique = list.distinctBy { it.pkg }.sortedBy { it.label }
+        return list.distinctBy { it.pkg }.sortedBy { it.label }
+    }
+
+    fun all(pm: PackageManager): List<App> {
+        val now = System.currentTimeMillis()
+        val cached = cache
+        if (cached != null && now - cacheAt < 5 * 60_000L) return cached
+        val unique = scan(pm)
         cache = unique
         cacheAt = now
         TomaLog.line("APPS", "index", "count=${unique.size}")

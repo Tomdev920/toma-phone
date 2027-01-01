@@ -17,6 +17,9 @@ class TomaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         installCrashHandler()
+        // الفهرس من القرص فورًا، والتحديث في الخلفية
+        com.tamer.toma.data.AppIndex.cached(this)
+        com.tamer.toma.data.AppIndex.refreshAsync(this)
         TomaLog.line("APP", "start", "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     }
 

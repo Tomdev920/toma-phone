@@ -367,10 +367,47 @@ object Planner {
     @Volatile private var modelsAt = 0L
 
     /** أسماء الموديلات المتاحة للمفتاح ده (من غير بادئة models/). متكاشة ١٠ دقايق. */
+    private var modelsCtx: Context? = null
+    fun attach(ctx: Context) { modelsCtx = ctx.applicationContext }
+
+    private fun readModelsDisk(): Pair<List<Model>, Long> {
+        val c = modelsCtx ?: return emptyList<Model>() to 0L
+        return runCatching {
+            val f = c.filesDir.resolve("models.json")
+            if (!f.exists()) return emptyList<Model>() to 0L
+            val o = JSONObject(f.readText())
+            val at = o.optLong("at", 0L)
+            val arr = o.optJSONArray("list") ?: return emptyList<Model>() to 0L
+            val list = (0 until arr.length()).mapNotNull { i ->
+                val m = arr.optJSONObject(i) ?: return@mapNotNull null
+                Model(m.optString("id"), m.optString("display"))
+            }
+            list to at
+        }.getOrDefault(emptyList<Model>() to 0L)
+    }
+
+    private fun writeModelsDisk(list: List<Model>) {
+        val c = modelsCtx ?: return
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { arr.put(JSONObject().put("id", it.id).put("display", it.display)) }
+            c.filesDir.resolve("models.json")
+                .writeText(JSONObject().put("at", System.currentTimeMillis()).put("list", arr).toString())
+        }.onFailure { TomaLog.line("MODELS", "cache-fail", "${it.message ?: ""}") }
+    }
+
     fun listModels(key: String): List<Model> {
         if (key.isEmpty()) return emptyList()
         val now = System.currentTimeMillis()
         if (cachedModels.isNotEmpty() && now - modelsAt < 10 * 60_000L) return cachedModels
+        // كاش القرص: يوم كامل، وبنعيد الطلب بس لو فشل أو عدّى اليوم
+        val (disk, at) = readModelsDisk()
+        if (disk.isNotEmpty() && now - at < 24 * 60 * 60_000L) {
+            cachedModels = disk
+            modelsAt = now
+            TomaLog.line("MODELS", "disk", "count=${disk.size} | age=${(now - at) / 60000}min")
+            return disk
+        }
         return try {
             TomaLog.line("MODELS", "list", "requesting model list")
             val req = Request.Builder().url("$BASE/models?pageSize=200&key=$key").get().build()
@@ -395,6 +432,7 @@ object Planner {
                 TomaLog.line("PLAN", "models", "count=${out.size}")
                 cachedModels = out
                 modelsAt = System.currentTimeMillis()
+                writeModelsDisk(out)
                 out
             }
         } catch (e: Exception) {
@@ -506,7 +544,13 @@ object Planner {
                     .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
             ))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_LINES))))
-            .put("generationConfig", JSONObject().put("temperature", 0.2))
+            .put(
+                "generationConfig",
+                JSONObject().put("temperature", 0.2)
+                    // أسرع رد ممكن مع لسه شوية تفكير: سطر واحد بيخطط وينفّذ،
+                    // فـminimal بيخرّب الخطط الطويلة. low هو الأقل اللي بيفضل يخطط.
+                    .put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
+            )
         val req = Request.Builder().url(url)
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()

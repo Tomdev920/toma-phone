@@ -65,9 +65,11 @@ object AgentLoop {
 
     suspend fun run(ctx: Context, request: String): Result = withContext(Dispatchers.Default) {
         val appCtx = ctx.applicationContext
+        Planner.attach(appCtx)
         val history = ArrayList<String>()
         var lastSay = ""
-        val apps = AppIndex.all(ctx.packageManager)
+        val apps = AppIndex.cached(appCtx).ifEmpty { AppIndex.all(ctx.packageManager) }
+        AppIndex.refreshAsync(appCtx)
         var appsMode = "first"
         var steps = 0
         var previousScreen = ""
