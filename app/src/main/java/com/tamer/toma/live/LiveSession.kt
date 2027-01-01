@@ -54,9 +54,9 @@ object LiveSession {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var ws: WebSocket? = null
-    private var mic: AudioRecord? = null
+    @Volatile var mic: AudioRecord? = null
     private var micSource = MediaRecorder.AudioSource.MIC
     private var audioManager: android.media.AudioManager? = null
     private var out: AudioTrack? = null
@@ -67,7 +67,7 @@ object LiveSession {
     @Volatile private var lastActivity = 0L
     @Volatile private var startedAt = 0L
     @Volatile private var resumeHandle: String = ""
-    @Volatile private var appCtx: Context? = null
+    @Volatile var appCtx: Context? = null
     @Volatile private var firstAudioAt = 0L
     @Volatile private var firstActionAt = 0L
     @Volatile private var openAt = 0L
@@ -95,6 +95,8 @@ object LiveSession {
     @Volatile private var audioField = true
     @Volatile private var serverContentSeen = 0L
     @Volatile private var scKeysLogged = false
+    @Volatile var candidates: List<String> = emptyList()
+    @Volatile var candIndex = 0
     @Volatile private var heardText = ""
     @Volatile private var saidText = ""
     @Volatile private var fieldSwitched = false
@@ -113,8 +115,11 @@ object LiveSession {
         if (active.get()) return null
         val key = Prefs.geminiKey(app)
         if (key.isEmpty()) return "مفيش مفتاح Gemini — الوضع الحالي شغال بيه، حطّه الأول"
-        val model = liveModel(app, key)
+        if (candidates.isEmpty()) candidates = liveCandidates()
+        if (candIndex >= candidates.size) candIndex = 0
+        val model = candidates.getOrNull(candIndex)
             ?: return "المفتاح مش شايف موديل Live — هيفضل على الوضع الحالي"
+        TomaLog.line("LIVE", "model", "$model | ${candIndex + 1}/${candidates.size}")
 
         appCtx = app
         active.set(true)
@@ -167,7 +172,7 @@ object LiveSession {
         }.onFailure { TomaLog.line("LIVE", "audio-mode-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
         ws = http.newWebSocket(req, Listener(model))
-        scope.launch { startMic(app) }
+        // المايك مش بيفتح غير بعد setupComplete
         startGuard(app)
         val micOk = runCatching {
             app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
@@ -210,29 +215,36 @@ object LiveSession {
     }
 
     /** موديل Live المتاح للمفتاح، أو null. */
-    private fun liveModel(ctx: Context, key: String): String? {
-        // كاش بس: طلب القايمة من الشبكة على الـmain thread بيرمي NetworkOnMainThreadException
+    /**
+     * الموديلات اللي تنفع لـLive بالصوت، بالترتيب:
+     * gemini-4-live الأول، وبعدها أي *-live مش ترانسكريبت ومش ترجمة، وبعدها الباقي.
+     * gemini-3.5-transcribe-live كان بيطلع الأول في القايمة — وهو ترانسكريبت بس،
+     * بيرفض responseModalities=AUDIO ويقفل بـ1007. فبيتستبعد من الأول.
+     */
+    private fun liveCandidates(): List<String> {
         val models = com.tamer.toma.data.Planner.cachedModels()
-        // الموديل الصح هو اللي بيعلن bidiGenerateContent — مش أي اسم فيه live
-        val hit = models.firstOrNull { it.bidi }
+        val bidi = models.filter { it.bidi }.map { it.id }
+            .filter { !it.contains("transcribe", true) && !it.contains("translate", true) }
         TomaLog.line(
-            "LIVE", "model",
-            "${hit?.id ?: "none"} | live=${models.count { it.bidi }} | total=${models.size}"
+            "LIVE", "model-list",
+            "bidi=${bidi.size} | ${bidi.take(6)}"
         )
-        if (hit != null) return hit.id
-        // القايمة نفسها مش راجعة → بنجرب الافتراضي المعروف
-        if (models.isEmpty()) {
-            TomaLog.line("LIVE", "model", "مفيش كاش للموديلات — بجرب $DEFAULT_MODEL")
-            // تحديث الكاش في الخلفية للأمر الجاي
-            Thread { runCatching { com.tamer.toma.data.Planner.listModels(key) } }.start()
-            return DEFAULT_MODEL
+        if (bidi.isEmpty()) {
+            TomaLog.line("LIVE", "model-list", "مفيش كاش للموديلات — بجرب $DEFAULT_MODEL")
+            return listOf(DEFAULT_MODEL)
         }
-        return null
+        val ordered = bidi.sortedWith(
+            compareBy(
+                { if (it.endsWith(DEFAULT_MODEL, true)) 0 else 1 },
+                { if (it.contains("-live", true)) 0 else 1 }
+            )
+        )
+        return ordered
     }
 
     // ---------- الصوت ----------
 
-    private fun startMic(ctx: Context) {
+    fun startMic(ctx: Context) {
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
@@ -676,6 +688,9 @@ object LiveSession {
             if (o.has("setupComplete")) {
                 ready = true
                 TomaLog.line("LIVE", "setup-complete", "${SystemClock.elapsedRealtime() - LiveSession.openAt}ms من الفتح")
+                if (LiveSession.mic == null) {
+                    LiveSession.appCtx?.let { c -> LiveSession.scope.launch { LiveSession.startMic(c) } }
+                }
             }
             // استئناف
             o.optJSONObject("sessionResumptionUpdate")?.let {
@@ -787,7 +802,22 @@ object LiveSession {
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             TomaLog.line("LIVE", "closed", "$code | $reason")
-            if (LiveSession.active.get()) LiveSession.stop("الاتصال اتقفل")
+            if (!LiveSession.active.get()) return
+            val rejected = code == 1007 || code == 1008 ||
+                reason.contains("not found", true) || reason.contains("unsupported", true) ||
+                reason.contains("model", true)
+            val model = LiveSession.candidates.getOrNull(LiveSession.candIndex).orEmpty()
+            if (rejected && LiveSession.candIndex + 1 < LiveSession.candidates.size) {
+                LiveSession.candIndex += 1
+                val next = LiveSession.candidates[LiveSession.candIndex]
+                TomaLog.line("LIVE", "model-next", "الموديل $model اترفض ($code) — بجرب $next")
+                LiveSession.stop("موديل مرفوض")
+                val ctx = LiveSession.appCtx
+                if (ctx != null) LiveSession.start(ctx)
+                return
+            }
+            TomaLog.line("LIVE", "model-giveup", "$model | $code | مفيش موديل تاني")
+            LiveSession.stop("الاتصال اتقفل")
         }
     }
 
