@@ -39,13 +39,10 @@ object AppIndex {
         return unique
     }
 
-    /** القايمة المختصرة: اسم — باكدج، بحد أقصى ٤٠ تطبيق (الطلب يبقى أخف). */
+    /** القايمة كاملة، سطر لكل تطبيق: اسم — باكدج. ١٠٠ تطبيق عادي في طلب واحد. */
     fun renderCompact(apps: List<App>): String {
         if (apps.isEmpty()) return "(مفيش تطبيقات ظاهرة)"
-        val head = apps.take(COMPACT_LIMIT).joinToString("\n") { "${it.label} — ${it.pkg}" }
-        return if (apps.size > COMPACT_LIMIT) {
-            head + "\n… وفي ${apps.size - COMPACT_LIMIT} تطبيق كمان. لو محتاجهم نادي list_apps."
-        } else head
+        return apps.joinToString("\n") { "${it.label} — ${it.pkg}" }
     }
 
     fun renderFull(apps: List<App>): String =

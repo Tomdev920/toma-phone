@@ -132,7 +132,10 @@ object Planner {
             var attempt = 0
             while (attempt < MAX_ATTEMPTS) {
                 attempt += 1
+                val startedAt = System.currentTimeMillis()
                 val outcome = callOnce(model, body, key)
+                val took = System.currentTimeMillis() - startedAt
+                TomaLog.line("PLAN", "latency", "model=${model.id} | ${took}ms | ${outcome.javaClass.simpleName}")
                 when (outcome) {
                     is Outcome.Ok -> {
                         lastGoodModel = model.id
@@ -229,7 +232,8 @@ object Planner {
 
     /**
      * ترتيب التفضيل، متفلتر على اللي المفتاح شايفه فعلًا:
-     * Helium → Hydrogen → 3.8 Flash → 3.5 Flash Lite → أي flash.
+     * 3.5 Flash Lite → 3.8 Flash → Helium → Hydrogen → أي flash.
+     * Helium بقى احتياطي مش أول اختيار: جرّبناه واتأخر ٣٠ ثانية.
      * دالة واحدة صغيرة عشان إضافة مزوّدين تانيين بعدين تبقى سهلة.
      */
     private fun candidateModels(key: String): List<Model> {
@@ -241,10 +245,11 @@ object Planner {
                 it.id.contains(needle, true) || it.display.contains(needle, true)
             }.forEach { ordered.add(it) }
         }
+        // الترتيب عن تجربة: flash-lite بيرد في ثانية أو اتنين، Helium اتأخر ٣٠ ثانية.
+        addMatching("3.5-flash-lite")
+        addMatching("3.8")
         addMatching("helium")
         addMatching("hydrogen")
-        addMatching("3.8")
-        addMatching("3.5-flash-lite")
         models.filter {
             it.id.contains("flash", true) || it.display.contains("flash", true)
         }.forEach { ordered.add(it) }

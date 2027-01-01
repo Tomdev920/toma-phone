@@ -114,12 +114,24 @@ private fun HomeScreen() {
         else lastResult = "لازم إذن المايك عشان تكلّمني"
     }
 
+    var cmdSeq by remember { mutableStateOf(0) }
+    var runJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
     fun runCommand(text: String) {
-        if (text.isBlank() || busy) return
+        if (text.isBlank()) return
+        // أي أمر جديد بيلغي اللي شغال، وأي نتيجة توصل بعد كده بتترمي كـstale
+        cmdSeq += 1
+        val mySeq = cmdSeq
+        runJob?.cancel()
         busy = true
         lastResult = ""
-        scope.launch {
+        TomaLog.line("CMD", "start", "#$mySeq | ${text.take(60)}")
+        runJob = scope.launch {
             val res = AgentLoop.run(ctx, text)
+            if (mySeq != cmdSeq) {
+                TomaLog.line("CMD", "stale", "#$mySeq اتجاهل — فيه أمر أحدث (#$cmdSeq) | ${res.say.take(50)}")
+                return@launch
+            }
             lastResult = res.say
             commands = CommandLog.add(ctx, text, res.say, res.ok)
             VoiceController.speak(res.say)

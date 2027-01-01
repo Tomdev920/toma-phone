@@ -5,6 +5,8 @@ import com.tamer.toma.data.AppIndex
 import com.tamer.toma.data.Planner
 import com.tamer.toma.data.TomaLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -55,6 +57,11 @@ object AgentLoop {
         // القايمة بتتبعت في أول خطوة بس، أو لما الموديل يطلبها. بعد كده وزنها مش نافع.
         var appsMode = "first"
         for (step in 1..MAX_STEPS) {
+            // أمر جديد بييجي → الأمر القديم بيتلغي ومش بنكمّل خطواته
+            if (!currentCoroutineContext().isActive) {
+                TomaLog.line("CMD", "cancelled", "الأمر اتلغى عند الخطوة $step")
+                return@withContext Result(false, "اتلغى", step)
+            }
             var elements = svc.dumpScreen()
             val richEnough = elements.count { it.text.length > 1 || it.desc.length > 1 } >= OCR_TRIGGER_MIN
             TomaLog.line(
