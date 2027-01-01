@@ -166,7 +166,21 @@ object LiveSession {
 
     fun isActive(): Boolean = active.get()
 
-    fun isReconnecting(): Boolean = reconnecting.get()
+    fun isReconnecting(): Boolean = reconnecting
+
+    /** اسم نوع جهاز الإدخال — الدالة الساكنة مش موجودة في كل نسخ الـSDK. */
+    private fun devTypeName(type: Int): String = when (type) {
+        android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC -> "builtin_mic"
+        android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "bt_sco"
+        android.media.AudioDeviceInfo.TYPE_BLE_HEADSET -> "ble_headset"
+        android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired_headset"
+        android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "usb_headset"
+        android.media.AudioDeviceInfo.TYPE_USB_DEVICE -> "usb"
+        android.media.AudioDeviceInfo.TYPE_TELEPHONY -> "telephony"
+        android.media.AudioDeviceInfo.TYPE_FM_TUNER -> "fm"
+        android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC + 1000 -> "other"
+        else -> "type$type"
+    }.get()
 
     /** كام مللي ثانية من غير صوت مسموع — للفقاعة. */
     fun silentForMs(): Long {
@@ -432,13 +446,13 @@ object LiveSession {
             val a = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
             val inputs = a.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
             val list = inputs.joinToString(" | ") { d ->
-                "${android.media.AudioDeviceInfo.typeToString(d.type)}:${d.productName}"
+                "${devTypeName(d.type)}:${d.productName}"
             }
             TomaLog.line("MIC", "devices", list.ifBlank { "مفيش" })
             val routed = runCatching { opened.routedDevice }.getOrNull()
             TomaLog.line(
                 "MIC", "routed",
-                routed?.let { "${android.media.AudioDeviceInfo.typeToString(it.type)}:${it.productName}" } ?: "غير معروف"
+                routed?.let { "${devTypeName(it.type)}:${it.productName}" } ?: "غير معروف"
             )
             val headset = inputs.any {
                 it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
