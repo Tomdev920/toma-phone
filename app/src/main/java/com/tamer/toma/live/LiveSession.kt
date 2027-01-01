@@ -263,14 +263,12 @@ object LiveSession {
         runCatching {
             val am = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
             audioManager = am
-            am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-            // من غير دي الصوت بيروح للسماعة الداخلية وبيبقى مفيش صوت مسموع
-            am.isSpeakerphoneOn = true
-            // مفيش لمس لـisMicrophoneMute هنا: ده كتم على مستوى الجهاز،
-            // ولو فضل متساب بيتسرب للجلسة اللي بعدها. بنقراه للّوج بس.
+            // مبنغيّرش أي حاجة في نظام الصوت: لا mode، لا سماعة، لا فوليوم، لا focus.
+            // بنقرا الحالة ونسجلها وبس — عشان نعرف إذا كان الجهاز نفسه هو المشكلة.
             TomaLog.line(
-                "LIVE", "audio-mode",
-                "mode=${am.mode} | speaker=${am.isSpeakerphoneOn} | deviceMicMuted=${am.isMicrophoneMute}"
+                "AUDIO", "untouched",
+                "vol=${am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)} | mode=${am.mode} | " +
+                    "speaker=${am.isSpeakerphoneOn} | deviceMicMuted=${am.isMicrophoneMute}"
             )
         }.onFailure { TomaLog.line("LIVE", "audio-mode-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
         // إذن المايك: بنسجّل الحالة الحقيقية وبنسجّل الإذنات الممنوحة كلها،
@@ -323,13 +321,7 @@ object LiveSession {
         out = null
         runCatching { ws?.close(1000, reason.take(50)) }
         ws = null
-        restoreMedia(audioManager)
-        runCatching {
-            audioManager?.isSpeakerphoneOn = false
-            // لو حد كتم المايك على مستوى الجهاز، بنفكّه عند الخروج
-            audioManager?.isMicrophoneMute = false
-            audioManager?.mode = android.media.AudioManager.MODE_NORMAL
-        }
+
         audioManager = null
         appCtx?.let { Prefs.setLive(it, false) }
         VoiceRunner.setListening(false)
@@ -371,59 +363,7 @@ object LiveSession {
 
     // ---------- الصوت ----------
 
-    /**
-     * الصدى أصله إن المايك بيفتح والسماعة لسه شغالة. قبل ما نفتح الريكوردر:
-     * بنكتم ستريم الموسيقى وبناخد تركيز صوت مؤقت حصري، وبنرجّع كل حاجة بعدين.
-     */
-    private fun muteMediaForMic(am: android.media.AudioManager) {
-        runCatching {
-            if (!mediaMuted) {
-                mediaMuted = true
-                savedMusicVolume = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
-                am.adjustStreamVolume(
-                    android.media.AudioManager.STREAM_MUSIC,
-                    android.media.AudioManager.ADJUST_MUTE,
-                    0
-                )
-                val req = android.media.AudioFocusRequest.Builder(
-                    android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
-                )
-                    .setAudioAttributes(
-                        android.media.AudioAttributes.Builder()
-                            .setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .build()
-                focusRequest = req
-                val got = am.requestAudioFocus(req)
-                TomaLog.line("AUDIO", "focus", "granted=${got == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED} | mediaMuted=true")
-            }
-        }.onFailure { TomaLog.line("AUDIO", "focus-fail", (it.message ?: it.javaClass.simpleName).take(80)) }
-    }
 
-    private fun restoreMedia(am: android.media.AudioManager?) {
-        runCatching {
-            if (mediaMuted) {
-                mediaMuted = false
-                am?.adjustStreamVolume(
-                    android.media.AudioManager.STREAM_MUSIC,
-                    android.media.AudioManager.ADJUST_UNMUTE,
-                    0
-                )
-                if (savedMusicVolume > 0) {
-                    am?.setStreamVolume(
-                        android.media.AudioManager.STREAM_MUSIC,
-                        savedMusicVolume,
-                        0
-                    )
-                }
-                focusRequest?.let { am?.abandonAudioFocusRequest(it) }
-                focusRequest = null
-                TomaLog.line("AUDIO", "focus", "released | vol=$savedMusicVolume")
-            }
-        }
-    }
 
     fun startMic(ctx: Context) {
         // ريكوردر واحد بس: أي واحد قديم بيتقفل الأول
@@ -436,7 +376,8 @@ object LiveSession {
         // المايك العادي بمستواه الكامل: VOICE_COMMUNICATION بيعمل إلغاء صدى
         // بس بيخفّض مستوى الكلام البعيد، وده اللي كان بيرجّع ٠–١١
         micSource = MediaRecorder.AudioSource.MIC
-        audioManager?.let { muteMediaForMic(it) }
+        // مفيش أي تدخل في نظام الصوت: مفيش focus، مفيش كتم، مفيش تغيير فوليوم
+
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
