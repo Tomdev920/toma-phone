@@ -33,10 +33,10 @@ class TomaIme : InputMethodService() {
             return enabled.contains(id)
         }
 
-        fun commit(node: AccessibilityNodeInfo, text: String): Boolean {
+        fun commit(ctx: android.content.Context, node: AccessibilityNodeInfo, text: String): Boolean {
             val ime = instance ?: return false
             if (!isReady()) return false
-            if (!isEnabled(node.context)) return false
+            if (!isEnabled(ctx)) return false
             if (!node.isEditable) return false
             val focused = runCatching { node.isFocused }.getOrDefault(false)
             if (!focused) return false

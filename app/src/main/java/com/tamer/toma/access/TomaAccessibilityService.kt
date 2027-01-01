@@ -153,19 +153,22 @@ class TomaAccessibilityService : AccessibilityService() {
         return ok
     }
 
-    /** بيرجّع الخانة المطلوبة بالظبط، أو اللي عليها المؤشر لو index = -1. */
+    /**
+     * كشف الخانة زي 0.18.0 بالظبط: العنصر المطلوب لو editable، وإلا اللي عليه المؤشر،
+     * وإلا أول خانة في الشجرة. الرفض بس لما الشاشة مفيهاش أي خانة.
+     */
     private fun resolveField(index: Int): AccessibilityNodeInfo? {
+        val el = if (index >= 0) lastElements.getOrNull(index) else null
         val root = runCatching { rootInActiveWindow }.getOrNull()
-        if (index < 0) {
-            val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-            return if (focused != null && focused.isEditable) focused else null
+        if (el != null && root != null) {
+            val byBounds = findNodeAt(root, el.bounds.centerX(), el.bounds.centerY(), 0)
+            if (byBounds != null && byBounds.isEditable) return byBounds
+            // خانة حوالين العنصر (زي شريط الكتابة في واتساب)
+            findFirstEditable(byBounds, 0)?.let { return it }
         }
-        val el = lastElements.getOrNull(index) ?: return null
-        if (root == null) return null
-        val byBounds = findNodeAt(root, el.bounds.centerX(), el.bounds.centerY(), 0) ?: return null
-        // لو العنصر نفسه مش editable، بندوّر جوه أولاده (نص جوه خانة)
-        if (byBounds.isEditable) return byBounds
-        return findFirstEditable(byBounds, 0)
+        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (focused != null && focused.isEditable) return focused
+        return if (root != null) findFirstEditable(root, 0) else null
     }
 
     /** ضغط في نص العنصر رقم index من آخر قراءة. بيرجّع false لو مش موجود. */
@@ -225,7 +228,7 @@ class TomaAccessibilityService : AccessibilityService() {
         TomaLog.line("TYPE", "set-text", "index=$index | ok=$set | chars=${text.length}")
         if (set) return true
         // اختياري: كيبورد تومة لو هو مفعّل فعلًا (مفيش انتظار ولا binding)
-        if (com.tamer.toma.input.TomaIme.commit(target, text)) {
+        if (com.tamer.toma.input.TomaIme.commit(this, target, text)) {
             TomaLog.line("TYPE", "ime", "index=$index | chars=${text.length}")
             return true
         }
