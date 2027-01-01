@@ -86,7 +86,7 @@ object ScreenDump {
         // تقليم: الأهم الأول (خانة كتابة، وبعدها اللي بيتداس، وبعدها نص)،
         // من غير ما نشيل أي خانة أو زرار حتى لو مفيهوش نص. والترقيم بيتحسب من جديد.
         val pruned = out.distinctBy { "${it.label}|${it.bounds.left},${it.bounds.top}" }
-            .sortedWith(compareBy({ if (it.editable) 0 else if (it.clickable) 1 else 2) }, compareBy { it.bounds.top })
+            .sortedWith(compareBy<UiElement>({ if (it.editable) 0 else if (it.clickable) 1 else 2 }, { it.bounds.top }))
             .take(MAX_ELEMENTS)
             .mapIndexed { i, e -> e.copy(index = i) }
         return pruned
