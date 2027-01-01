@@ -1,0 +1,137 @@
+package com.tamer.toma.voice
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import com.tamer.toma.data.TomaLog
+import java.util.Locale
+
+/**
+ * الكلام: SpeechRecognizer (على الجهاز، عربي مصري) للسمع، وTextToSpeech للرد.
+ * مفيش أي اتصال صوتي بالموديل — النص اللي بيتسمع بيدخل نفس مسار الأمر المكتوب.
+ */
+object VoiceController {
+
+    private var recognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var arabicTts = false
+
+    fun speechAvailable(ctx: Context): Boolean =
+        runCatching { SpeechRecognizer.isRecognitionAvailable(ctx) }.getOrDefault(false)
+
+    /** بيتنادى مرة واحدة من الشاشة (لازم يكون على الـmain thread). */
+    fun ensureInit(ctx: Context) {
+        if (recognizer == null) {
+            recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(ctx.applicationContext) }
+                .getOrNull()
+            TomaLog.line("VOICE", "stt-init", "available=${speechAvailable(ctx)}")
+        }
+        if (tts == null) {
+            tts = runCatching {
+                TextToSpeech(ctx.applicationContext) { status ->
+                    ttsReady = status == TextToSpeech.SUCCESS
+                    if (ttsReady) {
+                        val r = tts?.setLanguage(Locale("ar", "EG"))
+                        arabicTts = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                        if (!arabicTts) {
+                            tts?.setLanguage(Locale.getDefault())
+                            TomaLog.line("VOICE", "tts-lang", "ar-EG مش مدعوم — بستخدم ${Locale.getDefault()}")
+                        } else {
+                            TomaLog.line("VOICE", "tts-lang", "ar-EG")
+                        }
+                    } else {
+                        TomaLog.line("VOICE", "tts-init", "failed=$status")
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+
+    fun startListening(
+        ctx: Context,
+        onPartial: (String) -> Unit,
+        onFinal: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        ensureInit(ctx)
+        val r = recognizer
+        if (r == null) {
+            onError("التعرّف على الكلام مش متاح على الجهاز")
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                TomaLog.line("VOICE", "ready", "بسمع")
+            }
+
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() = Unit
+
+            override fun onError(error: Int) {
+                val why = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH -> "مسمعتش كلام واضح"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "مفيش كلام"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "مشكلة شبكة في التعرّف"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "إذن المايك مش متفعّل"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "المستمع مشغول — جرّب تاني"
+                    else -> "خطأ تعرّف ($error)"
+                }
+                TomaLog.line("VOICE", "stt-error", "$error | $why")
+                onError(why)
+            }
+
+            override fun onResults(results: Bundle?) {
+                val text = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty().trim()
+                TomaLog.line("VOICE", "heard", text.take(120))
+                if (text.isEmpty()) onError("مسمعتش حاجة") else onFinal(text)
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val text = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty().trim()
+                if (text.isNotEmpty()) onPartial(text)
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
+        runCatching { r.startListening(intent) }.onFailure {
+            TomaLog.line("VOICE", "stt-start-fail", it.message ?: "")
+            onError("مقدرتش أبدأ السماع: ${it.message ?: ""}")
+        }
+    }
+
+    fun stopListening() {
+        runCatching { recognizer?.stopListening() }
+        runCatching { recognizer?.cancel() }
+    }
+
+    fun speak(text: String) {
+        if (!ttsReady || text.isBlank()) return
+        runCatching { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "toma") }
+    }
+
+    fun shutdown() {
+        runCatching { recognizer?.destroy() }
+        recognizer = null
+        runCatching { tts?.shutdown() }
+        tts = null
+        ttsReady = false
+    }
+}

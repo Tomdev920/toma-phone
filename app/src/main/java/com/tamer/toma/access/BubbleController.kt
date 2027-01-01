@@ -71,6 +71,7 @@ object BubbleController {
         val i = Intent(ctx, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("from_bubble", true)
+            putExtra("listen", true)
         }
         runCatching { ctx.startActivity(i) }
     }

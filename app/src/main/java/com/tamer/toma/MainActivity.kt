@@ -30,6 +30,7 @@ import com.tamer.toma.access.TomaAccessibilityService
 import com.tamer.toma.data.CommandLog
 import com.tamer.toma.data.Planner
 import com.tamer.toma.data.TomaLog
+import com.tamer.toma.voice.VoiceController
 import com.tamer.toma.data.Prefs
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,8 +50,11 @@ private val Bad = Color(0xFFB3261E)
 
 class MainActivity : ComponentActivity() {
 
+    private val listenRequest = mutableStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra("listen", false) == true) listenRequest.value = listenRequest.value + 1
         setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -62,6 +66,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.getBooleanExtra("listen", false) == true) listenRequest.value = listenRequest.value + 1
+    }
+
+    override fun onDestroy() {
+        VoiceController.shutdown()
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         // الحالة بتتقرا كل مرة ترجع للتطبيق — مفيش طريقة نعرف بيها غير كده.
@@ -70,6 +85,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private val a11yTick = mutableStateOf(0)
+private val startListenRef = mutableStateOf<(() -> Unit)?>(null)
 
 @Composable
 private fun HomeScreen() {
@@ -84,10 +100,79 @@ private fun HomeScreen() {
     var busy by remember { mutableStateOf(false) }
     var lastResult by remember { mutableStateOf("") }
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
+    var listening by remember { mutableStateOf(false) }
+    var heard by remember { mutableStateOf("") }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
 
     val a11yOn = remember(tick) { TomaAccessibilityService.isConnected() }
+    val listenTick by listenRequest
+
+    val micPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startListenRef.value?.invoke()
+        else lastResult = "لازم إذن المايك عشان تكلّمني"
+    }
+
+    fun runCommand(text: String) {
+        if (text.isBlank() || busy) return
+        busy = true
+        lastResult = ""
+        scope.launch {
+            val res = AgentLoop.run(ctx, text)
+            lastResult = res.say
+            commands = CommandLog.add(ctx, text, res.say, res.ok)
+            VoiceController.speak(res.say)
+            busy = false
+        }
+    }
+
+    fun startListen() {
+        if (listening) {
+            VoiceController.stopListening()
+            listening = false
+            return
+        }
+        if (!TomaAccessibilityService.isConnected()) {
+            lastResult = "خدمة الوصول مقفولة — فعّلها الأول"
+            return
+        }
+        if (!Prefs.hasKey(ctx)) {
+            lastResult = "مفيش مفتاح Gemini — اكتبه فوق"
+            return
+        }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx, android.Manifest.permission.RECORD_AUDIO
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        heard = ""
+        listening = true
+        VoiceController.ensureInit(ctx)
+        VoiceController.startListening(
+            ctx,
+            onPartial = { heard = it },
+            onFinal = { text ->
+                listening = false
+                heard = text
+                command = text
+                runCommand(text)
+            },
+            onError = { why ->
+                listening = false
+                lastResult = why
+                VoiceController.speak(why)
+            }
+        )
+    }
+    startListenRef.value = { startListen() }
+
+    androidx.compose.runtime.LaunchedEffect(listenTick) {
+        if (listenTick > 0) startListen()
+    }
 
     Column(
         modifier = Modifier
@@ -174,6 +259,23 @@ private fun HomeScreen() {
 
         // ---- الأمر ----
         SectionCard("قولّها تعمل إيه") {
+            // الزرار الصوتي: بيسمع بالمصري، بيعرض اللي سمعه، وبعدها ينفّذ.
+            Button(
+                onClick = { startListen() },
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (listening) Bad else AccentDeep,
+                    contentColor = Color.White
+                )
+            ) {
+                Text(if (listening) "بسمع... دوس توقف" else "اتكلم", fontWeight = FontWeight.Bold)
+            }
+            if (heard.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text("سمعت: «$heard»", color = Soft, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = command,
                 onValueChange = { command = it },
@@ -200,15 +302,7 @@ private fun HomeScreen() {
                         lastResult = "خدمة الوصول مقفولة — دوس «فعّل خدمة تومة» فوق وفعّلها من إعدادات أندرويد"
                         return@Button
                     }
-                    val text = command.trim()
-                    busy = true
-                    lastResult = ""
-                    scope.launch {
-                        val res = AgentLoop.run(ctx, text)
-                        lastResult = res.say
-                        commands = CommandLog.add(ctx, text, res.say, res.ok)
-                        busy = false
-                    }
+                    runCommand(command.trim())
                 },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
