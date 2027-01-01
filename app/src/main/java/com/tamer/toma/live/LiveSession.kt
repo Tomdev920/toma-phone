@@ -105,11 +105,9 @@ object LiveSession {
     @Volatile private var micMuted = 0L
     @Volatile private var muteSince = 0L
     @Volatile private var muteLogged = false
-    @Volatile private var windowMax = 0
     @Volatile private var micStartedAt = 0L
     @Volatile private var micIdleLoggedAt = 0L
     @Volatile private var gatedFrames = 0L
-    @Volatile private var noiseFloor = 0
     @Volatile private var gateLoggedAt = 0L
     @Volatile private var turnArmed = false
     @Volatile private var armedUntil = 0L
@@ -126,7 +124,8 @@ object LiveSession {
     private var focusRequest: android.media.AudioFocusRequest? = null
     @Volatile private var speechEndedAt = 0L
     @Volatile var useRealtimeConfig = true
-    @Volatile private var switchedToMic = false
+    @Volatile private var rollingMax = 0
+    @Volatile private var audioFirstLogged = false
     @Volatile private var toolBusy = false
     @Volatile private var lastFrameHash = 0
     @Volatile private var lastFrameAt = 0L
@@ -205,7 +204,6 @@ object LiveSession {
         speechBlockedLogged = false
         micMuted = 0L
         gatedFrames = 0L
-        noiseFloor = 0
         gateLoggedAt = 0L
         turnArmed = false
         armedUntil = 0L
@@ -213,8 +211,8 @@ object LiveSession {
         armedPeak = 0
         muteSince = 0L
         muteLogged = false
-        windowMax = 0
-        switchedToMic = false
+        rollingMax = 0
+        audioFirstLogged = false
         toolBusy = false
         lastFrameHash = 0
         lastFrameAt = 0L
@@ -596,8 +594,17 @@ object LiveSession {
                         pcmOut[i + 1] = ((scaled shr 8) and 0xFF).toByte()
                         i += 2
                     }
-                    if (peak > micPeak) micPeak = peak
-                    if (peak > 300) lastAudibleAt = now
+                    // القمة بعد المكسب هي اللي بتتحسب — قبل المكسب كانت البوابة بترمي كل حاجة
+                    var gPeak = 0
+                    var g = 0
+                    while (g + 1 < n) {
+                        val v = ((pcmOut[g].toInt() and 0xFF) or (pcmOut[g + 1].toInt() shl 8)).toShort().toInt()
+                        val a = if (v < 0) -v else v
+                        if (a > gPeak) gPeak = a
+                        g += 2
+                    }
+                    if (gPeak > micPeak) micPeak = gPeak
+                    if (gPeak > 300) lastAudibleAt = now
                     if (now - micLoggedAt >= 5000) {
                         TomaLog.line(
                             "LIVE", "mic",
@@ -609,36 +616,22 @@ object LiveSession {
                             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | " +
                                 "read=$n | peak=$peak | gain=x${fmtGain()}"
                         )
-                        // مكسب ثابت من أول ثانية (مش تدرّج) + ليميتر عند المدى الكامل.
-                        // لو القمة لسه واطية على VOICE_COMMUNICATION بنحوّل لـMIC مرة واحدة.
-                        windowMax = maxOf(micPeak, (windowMax * 2) / 3)
-                        if (!switchedToMic && micSource != MediaRecorder.AudioSource.MIC &&
-                            now - micStartedAt > 3000 && windowMax < 500
-                        ) {
-                            switchedToMic = true
-                            TomaLog.line("LIVE", "mic-switch", "peak=$windowMax واطي — بحوّل لـMIC")
-                            runCatching { opened.stop() }
-                            runCatching { opened.release() }
-                            mic = null
-                            micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
-                            startMic(ctx)
-                            return@launch
-                        }
                         micLoggedAt = now
                         micPeak = 0
                     }
-                    // بوابة طاقة: الفريم اللي قمته تحت الأرضية مش بيتبعت.
-                    // الترانسكريبر بيهلوس على السكوت، وده اللي كان بيخلي الموديل يسمع نفسه.
-                    // أرضية متحركة: ضجيج الغرفة * 3، وبحد أدنى ثابت
-                    noiseFloor = if (noiseFloor == 0) peak else (noiseFloor * 9 + peak) / 10
-                    val floorNow = maxOf(ENERGY_FLOOR, noiseFloor * 3)
-                    if (peak < floorNow) {
+                    // بوابة طاقة على المستوى بعد المكسب، وأرضية بتتعاير من قمة آخر ٣٠ ثانية
+                    // على الجهاز نفسه: max(60, rollingMax * 0.12).
+                    if (gPeak > rollingMax) rollingMax = gPeak
+                    rollingMax = (rollingMax * 995) / 1000
+                    val floorNow = maxOf(60, rollingMax * 12 / 100)
+                    if (gPeak < floorNow) {
                         gatedFrames += 1
                         if (now - gateLoggedAt >= 5000) {
                             gateLoggedAt = now
                             TomaLog.line(
                                 "LIVE", "gate",
-                                "peak=$peak | noise=$noiseFloor | floor=$floorNow | gated=$gatedFrames | sent=$sentChunks"
+                                "raw=$peak | gain=x${fmtGain()} | peak=$gPeak | floor=$floorNow | " +
+                                    "rolling=$rollingMax | gated=$gatedFrames | sent=$sentChunks"
                             )
                         }
                         continue
@@ -662,6 +655,13 @@ object LiveSession {
                     }
                     val ok = send(frame)
                     if (ok) {
+                        if (!audioFirstLogged) {
+                            audioFirstLogged = true
+                            TomaLog.line(
+                                "LIVE", "audio-first",
+                                "raw=$peak | gain=x${fmtGain()} | peak=$gPeak | floor=$floorNow"
+                            )
+                        }
                         sentChunks += 1
                         // طاقة حقيقية عدّت البوابة في الدور ده
                         if (!energySeen) {
@@ -874,7 +874,6 @@ object LiveSession {
         speechBlockedLogged = false
         micMuted = 0L
         gatedFrames = 0L
-        noiseFloor = 0
         gateLoggedAt = 0L
         turnArmed = false
         armedUntil = 0L
