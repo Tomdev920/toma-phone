@@ -122,6 +122,7 @@ object LiveSession {
     @Volatile private var rollingMax = 0
     @Volatile private var zeroSince = 0L
     @Volatile private var raw5Max = 0
+    private var deviceCallback: android.media.AudioDeviceCallback? = null
     @Volatile private var zeroReported = false
     @Volatile private var audioFirstLogged = false
     private var savedMusicVolume = -1
@@ -305,12 +306,15 @@ object LiveSession {
         runCatching { guardJob?.cancel() }
         runCatching { mic?.stop() }
         runCatching { mic?.release() }
+        runCatching { deviceCallback?.let { cb ->
+            (appCtx?.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)
+                ?.unregisterAudioDeviceCallback(cb)
+        } }
+        deviceCallback = null
         runCatching { aec?.release() }
         runCatching { ns?.release() }
         aec = null
         ns = null
-        runCatching { aec?.release() }
-        runCatching { ns?.release() }
         runCatching { agc?.release() }
         aec = null
         ns = null
@@ -423,6 +427,41 @@ object LiveSession {
         TomaLog.line("MIC", "source", "$micSource")
         mic = opened
         micStartedAt = SystemClock.elapsedRealtime()
+        // فين الصوت داخل بالظبط: كل أجهزة الإدخال، والجهاز اللي الريكوردر عليه، والمعدل
+        runCatching {
+            val a = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val inputs = a.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+            val list = inputs.joinToString(" | ") { d ->
+                "${android.media.AudioDeviceInfo.typeToString(d.type)}:${d.productName}"
+            }
+            TomaLog.line("MIC", "devices", list.ifBlank { "مفيش" })
+            val routed = runCatching { opened.routedDevice }.getOrNull()
+            TomaLog.line(
+                "MIC", "routed",
+                routed?.let { "${android.media.AudioDeviceInfo.typeToString(it.type)}:${it.productName}" } ?: "غير معروف"
+            )
+            val headset = inputs.any {
+                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+            if (headset) TomaLog.line("MIC", "warn", "headset-input")
+            TomaLog.line(
+                "MIC", "format",
+                "recorder=${opened.sampleRate}Hz | ${opened.channelCount}ch | " +
+                    "deviceOut=${a.getProperty(android.media.AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)}Hz"
+            )
+            deviceCallback = object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) {
+                    TomaLog.line("MIC", "route-change", "added | ${addedDevices?.size ?: 0}")
+                }
+                override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) {
+                    TomaLog.line("MIC", "route-change", "removed | ${removedDevices?.size ?: 0}")
+                }
+            }
+            deviceCallback?.let { a.registerAudioDeviceCallback(it, null) }
+        }.onFailure { TomaLog.line("MIC", "devices-fail", it.javaClass.simpleName) }
         val bgRestricted = runCatching {
             val amgr = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
             amgr.isBackgroundRestricted
