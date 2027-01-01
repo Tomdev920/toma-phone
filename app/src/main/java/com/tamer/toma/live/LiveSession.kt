@@ -71,7 +71,7 @@ object LiveSession {
     @Volatile var pendingVerb = ""
     private var ws: WebSocket? = null
     @Volatile var mic: AudioRecord? = null
-    private var micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+    private var micSource = MediaRecorder.AudioSource.MIC
     private var audioManager: android.media.AudioManager? = null
     private var out: AudioTrack? = null
     private var readerJob: Job? = null
@@ -252,7 +252,9 @@ object LiveSession {
         playBadLoggedAt = 0L
         frames = 0L
         firstChunkLogged = false
-        micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        // المايك العادي بمستواه الكامل: VOICE_COMMUNICATION بيعمل إلغاء صدى
+        // بس بيخفّض مستوى الكلام البعيد، وده اللي كان بيرجّع ٠–١١
+        micSource = MediaRecorder.AudioSource.MIC
         Prefs.setLive(app, true)
         VoiceRunner.setListening(true)
         VoiceRunner.setPhase("think")
@@ -431,7 +433,9 @@ object LiveSession {
             runCatching { it.release() }
             mic = null
         }
-        micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        // المايك العادي بمستواه الكامل: VOICE_COMMUNICATION بيعمل إلغاء صدى
+        // بس بيخفّض مستوى الكلام البعيد، وده اللي كان بيرجّع ٠–١١
+        micSource = MediaRecorder.AudioSource.MIC
         audioManager?.let { muteMediaForMic(it) }
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -474,7 +478,8 @@ object LiveSession {
             return
         }
         // مفيش أي مؤثر صوتي في البيلد ده: عايزين نعرف إذا كان AEC هو اللي بيمسح صوته
-        TomaLog.line("AEC", "off", "by-request")
+        TomaLog.line("AEC", "off", "source=$micSource")
+        TomaLog.line("MIC", "source", "$micSource")
         mic = opened
         micStartedAt = SystemClock.elapsedRealtime()
         val bgRestricted = runCatching {
