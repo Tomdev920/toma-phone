@@ -30,7 +30,8 @@ object Prefs {
 
     /** الفقاعة الجديدة (القطرة). بتتقفل لوحدها لو حصل كراش وهي بترسم. */
     fun droplet(ctx: Context): Boolean = p(ctx).getBoolean("droplet", true)
-    fun setDroplet(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("droplet", on).apply()
+    // commit مش apply: العلم بيتكتب وقت الكراش، ولازم يكون على القرص قبل موت العملية
+    fun setDroplet(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("droplet", on).commit()
 
     fun bubbleOn(ctx: Context): Boolean = p(ctx).getBoolean("bubble", true)
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()

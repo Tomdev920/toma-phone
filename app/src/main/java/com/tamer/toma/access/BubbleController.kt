@@ -103,7 +103,15 @@ object BubbleController {
                 setStroke((2 * dm.density).toInt(), Color.WHITE)
             }
         }
+        // الـowner بيتحط على الحاوية نفسها كمان: كومبوز بيدوّر عليه من الأب
+        val own = if (Prefs.droplet(ctx)) OverlayOwner().also { it.start() } else null
+        owner = own
         val holder = android.widget.FrameLayout(ctx)
+        if (own != null) {
+            holder.setViewTreeLifecycleOwner(own)
+            holder.setViewTreeSavedStateRegistryOwner(own)
+            holder.setViewTreeViewModelStoreOwner(own)
+        }
         holder.addView(
             fallback,
             android.widget.FrameLayout.LayoutParams(
@@ -115,12 +123,11 @@ object BubbleController {
         // ٢) القطرة فوقه. أي فشل هنا بيشيلها ويسيب البديل شغال
         if (Prefs.droplet(ctx)) {
             runCatching {
-                val own = OverlayOwner().also { it.start() }
-                owner = own
+                val o = own ?: return@runCatching
                 val compose = ComposeView(ctx).apply {
-                    setViewTreeLifecycleOwner(own)
-                    setViewTreeSavedStateRegistryOwner(own)
-                    setViewTreeViewModelStoreOwner(own)
+                    setViewTreeLifecycleOwner(o)
+                    setViewTreeSavedStateRegistryOwner(o)
+                    setViewTreeViewModelStoreOwner(o)
                     setContent {
                         androidx.compose.material3.MaterialTheme {
                             DropletBubble(
