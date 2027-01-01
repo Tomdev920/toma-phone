@@ -40,7 +40,7 @@ object TomaLog {
                 runCatching { f.renameTo(old) }
             }
             logFile = f
-            writer = f.bufferedWriter(Charsets.UTF_8, append = true)
+            writer = java.io.BufferedWriter(java.io.OutputStreamWriter(java.io.FileOutputStream(f, true), Charsets.UTF_8))
             TomaLog.line("LOG", "file", "open | size=${if (f.exists()) f.length() else 0}")
         }.onFailure { android.util.Log.e(TAG, "log file open failed: ${it.message}") }
     }
@@ -60,7 +60,7 @@ object TomaLog {
                     val old = f.parentFile?.resolve("$FILE.1")
                     runCatching { old?.delete() }
                     runCatching { f.renameTo(old) }
-                    writer = f.bufferedWriter(Charsets.UTF_8, append = true)
+                    writer = java.io.BufferedWriter(java.io.OutputStreamWriter(java.io.FileOutputStream(f, true), Charsets.UTF_8))
                 }
             }
         }
