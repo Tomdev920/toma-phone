@@ -257,6 +257,24 @@ object LiveSession {
                     stop("سكوت")
                     break
                 }
+                if (ready && now - lastActivity > 15_000) {
+                    // فريم صامت: بيخلّي الجلسة ما تقعدش ساكتة
+                    val silence = ByteArray(3200)
+                    send(
+                        JSONObject().put(
+                            "realtimeInput",
+                            JSONObject().put(
+                                "mediaChunks",
+                                JSONArray().put(
+                                    JSONObject()
+                                        .put("mimeType", "audio/pcm;rate=$MIC_RATE")
+                                        .put("data", Base64.encodeToString(silence, Base64.NO_WRAP))
+                                )
+                            )
+                        )
+                    )
+                    TomaLog.line("LIVE", "keepalive", "فريم صامت")
+                }
                 if (now - startedAt > MAX_SESSION_MS) {
                     TomaLog.line("LIVE", "guard", "الحد الأقصى ${MAX_SESSION_MS / 60_000} دقايق — بقفل")
                     stop("الحد الأقصى")
@@ -292,7 +310,7 @@ object LiveSession {
                         "generationConfig",
                         JSONObject()
                             .put("responseModalities", JSONArray().put("AUDIO"))
-                            .put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
+                            .put("thinkingConfig", JSONObject().put("thinkingLevel", "LOW"))
                     )
                     .put(
                         "systemInstruction",
@@ -328,8 +346,28 @@ object LiveSession {
                             )
                         )
                     )
-                    // الاستئناف وضغط السياق بيتضافوا بعد ما الجلسة تثبت —
-                    // الفريم الأول بنخليه نفس اللي اتأكد إنه شغال بالظبط
+                    .put(
+                        "realtimeInputConfig",
+                        JSONObject()
+                            .put(
+                                "automaticActivityDetection",
+                                JSONObject()
+                                    .put("disabled", false)
+                                    .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                                    .put("prefixPaddingMs", 300)
+                                    .put("silenceDurationMs", 800)
+                            )
+                            .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
+                    )
+                    .put("inputAudioTranscription", JSONObject())
+                    .put("outputAudioTranscription", JSONObject())
+                    .put(
+                        "contextWindowCompression",
+                        JSONObject()
+                            .put("triggerTokens", "25600")
+                            .put("slidingWindow", JSONObject().put("targetTokens", "12800"))
+                    )
+                    .put("sessionResumption", JSONObject())
             )
             val frame = setup.toString()
             TomaLog.line("LIVE", "setup-json", frame.take(400))
