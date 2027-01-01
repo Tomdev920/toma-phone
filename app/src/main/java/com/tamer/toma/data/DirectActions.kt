@@ -201,13 +201,18 @@ object DirectActions {
         return Res(false, "محتاج إذن ${permName(perm)} — فتحت لك الطلب، وافق وجرّب تاني")
     }
 
+    /** هل فيه تطبيق فعلاً بياخد الإنتنت ده؟ (أندرويد 11+ محتاج queries في المانيفست) */
+    private fun canResolve(ctx: Context, i: Intent): Boolean = runCatching {
+        ctx.packageManager.queryIntentActivities(i, 0).isNotEmpty()
+    }.getOrDefault(false)
+
     private fun open(ctx: Context, intent: Intent): Boolean =
         runCatching {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(intent)
             true
         }.getOrElse {
-            TomaLog.line("DIRECT", "intent-failed", "${it.message ?: it.javaClass.simpleName}")
+            TomaLog.line("DIRECT", "intent-failed", "${it.javaClass.simpleName}: ${it.message ?: ""}".take(140))
             false
         }
 
@@ -222,6 +227,11 @@ object DirectActions {
             putExtra(AlarmClock.EXTRA_HOUR, h)
             putExtra(AlarmClock.EXTRA_MINUTES, m)
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
+        }
+        val resolvable = canResolve(ctx, base)
+        TomaLog.line("NEXTV", "alarm-resolve", "canResolve=$resolvable | pkg=${foregroundPkg()}")
+        if (!resolvable) {
+            return Res(false, "مفيش تطبيق على الجهاز بياخد أمر المنبه — أندرويد مش شايف ساعة ترد على الطلب ده")
         }
         // ١) الطلب الصامت
         val silent = Intent(base).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
@@ -261,6 +271,9 @@ object DirectActions {
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
         }
+        val resolvable = canResolve(ctx, i)
+        TomaLog.line("NEXTV", "timer-resolve", "canResolve=$resolvable")
+        if (!resolvable) return Res(false, "مفيش تطبيق على الجهاز بياخد أمر المؤقت")
         if (!open(ctx, i)) return Res(false, "مفيش تطبيق مؤقت على الجهاز ياخد الأمر")
         val human = if (secs % 60 == 0) "${secs / 60} دقيقة" else "$secs ثانية"
 
