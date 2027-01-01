@@ -16,7 +16,29 @@ object AgentLoop {
     data class Result(val ok: Boolean, val say: String, val steps: Int)
 
     private const val MAX_STEPS = 5
-    private const val SETTLE_MS = 700L
+    private const val SETTLE_MS = 400L
+
+    /**
+     * بنستنى لحد ما الشاشة تبقى مقروءة (وعناصرها مش فاضية).
+     * لو الباكدج مطلوب، بنستنى كمان يبقى هو اللي قدامنا. السقف زمني ومحدود.
+     */
+    private suspend fun awaitScreen(
+        svc: TomaAccessibilityService,
+        wantPkg: String?,
+        maxMs: Long
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + maxMs
+        while (System.currentTimeMillis() < deadline) {
+            val pkg = svc.currentPackage()
+            val pkgOk = wantPkg == null || pkg == wantPkg
+            if (pkgOk) {
+                val elements = svc.dumpScreen()
+                if (elements.isNotEmpty()) return true
+            }
+            delay(150L)
+        }
+        return false
+    }
 
     suspend fun run(ctx: Context, request: String): Result = withContext(Dispatchers.Default) {
         val svc = TomaAccessibilityService.instance
@@ -28,12 +50,17 @@ object AgentLoop {
         val history = ArrayList<String>()
         var lastSay = ""
         val apps = AppIndex.all(ctx.packageManager)
-        var wantFullList = false
+        // القايمة بتتبعت في أول خطوة بس، أو لما الموديل يطلبها. بعد كده وزنها مش نافع.
+        var appsMode = "first"
         for (step in 1..MAX_STEPS) {
             val elements = svc.dumpScreen()
             TomaLog.line("SCREEN", "dump", "step=$step | elements=${elements.size} | pkg=${svc.currentPackage()}")
             TomaLog.block("SCREEN", "elements", ScreenDump.render(elements), maxLines = 25)
-            val appsText = if (wantFullList) AppIndex.renderFull(apps) else AppIndex.renderCompact(apps)
+            val appsText = when (appsMode) {
+                "full" -> AppIndex.renderFull(apps)
+                "first" -> AppIndex.renderCompact(apps)
+                else -> "(القايمة مش مبعوتة دلوقتي — لو محتاجها نادي list_apps)"
+            }
             val planned = Planner.plan(ctx, request, appsText, ScreenDump.render(elements), history)
             val plan = when (planned) {
                 is Planner.PlanResult.Err -> return@withContext Result(false, planned.message, step)
@@ -45,7 +72,7 @@ object AgentLoop {
                 "done" -> return@withContext Result(true, plan.say.ifBlank { "خلصت" }, step)
                 "fail" -> return@withContext Result(false, plan.say.ifBlank { "مش لاقي اللي إنت عايزه على الشاشة" }, step)
                 "list_apps" -> {
-                    wantFullList = true
+                    appsMode = "full"
                     history.add("طلبت قايمة التطبيقات كاملة")
                 }
                 "open_app" -> {
@@ -66,6 +93,9 @@ object AgentLoop {
                     val ok = svc.launchPackage(pkg)
                     history.add("فتحت «${known.label}» ($pkg) → ${if (ok) "اتفتح" else "مقدرتش"}")
                     if (!ok) return@withContext Result(false, "لاقيت «${known.label}» بس مقدرتش أفتحه", step)
+                    // التطبيق بياخد لحظة يفتح: بنستنى الباكدج يبان والشاشة تبقى فيها عناصر
+                    val ready = awaitScreen(svc, pkg, 2500L)
+                    TomaLog.line("SCREEN", "after-open", "pkg=${svc.currentPackage()} | ready=$ready")
                 }
                 "tap" -> {
                     val el = elements.getOrNull(plan.index)
@@ -87,6 +117,9 @@ object AgentLoop {
                 }
                 else -> history.add("${plan.action} → أكشن مش معروف")
             }
+            if (appsMode == "first") appsMode = "none"
+            // بعد أي أكشن: بنستنى الشاشة تبقى مقروءة بدل ما نسأل الموديل على شاشة فاضية
+            awaitScreen(svc, null, 1200L)
             delay(SETTLE_MS)
         }
         Result(false, lastSay.ifBlank { "وصلت لآخر خطوة مسموحة من غير ما أخلص" }, MAX_STEPS)
