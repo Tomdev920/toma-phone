@@ -27,8 +27,10 @@ import androidx.lifecycle.lifecycleScope
 import com.tamer.toma.access.AgentLoop
 import com.tamer.toma.access.TomaAccessibilityService
 import com.tamer.toma.data.CommandLog
+import com.tamer.toma.data.Planner
 import com.tamer.toma.data.Prefs
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -128,6 +130,24 @@ private fun HomeScreen() {
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AccentDeep, contentColor = Color.White)
             ) { Text(if (keySet) "تغيير المفتاح" else "حفظ المفتاح", fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (keySet) "مفتاح محفوظ ✓ (مشفّر على الجهاز)" else "لسه مفيش مفتاح محفوظ",
+                color = if (keySet) Good else Bad,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    lastResult = "بفحص المفتاح..."
+                    scope.launch {
+                        val r = withContext(kotlinx.coroutines.Dispatchers.IO) { Planner.checkKey(ctx) }
+                        lastResult = r
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) { Text("افحص المفتاح", color = AccentDeep, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("الفقاعة العايمة", color = Ink, modifier = Modifier.weight(1f))
@@ -162,6 +182,20 @@ private fun HomeScreen() {
             Button(
                 onClick = {
                     if (command.isBlank() || busy) return@Button
+                    // لو كتب مفتاح في الخانة ونسي يحفظه، بنحفظه هنا بدل ما نفشل بعدين
+                    if (geminiKey.isNotBlank()) {
+                        Prefs.setGeminiKey(ctx, geminiKey)
+                        geminiKey = ""
+                        keySet = Prefs.hasKey(ctx)
+                    }
+                    if (!keySet) {
+                        lastResult = "مفيش مفتاح Gemini — اكتبه فوق واضغط «حفظ المفتاح»"
+                        return@Button
+                    }
+                    if (!TomaAccessibilityService.isConnected()) {
+                        lastResult = "خدمة الوصول مقفولة — دوس «فعّل خدمة تومة» فوق وفعّلها من إعدادات أندرويد"
+                        return@Button
+                    }
                     val text = command.trim()
                     busy = true
                     lastResult = ""

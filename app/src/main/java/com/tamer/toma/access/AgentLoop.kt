@@ -25,17 +25,33 @@ object AgentLoop {
         for (step in 1..MAX_STEPS) {
             val elements = svc.dumpScreen()
             TomaLog.line("SCREEN", "dump", "elements=${elements.size} | step=$step")
-            val plan = Planner.plan(ctx, request, ScreenDump.render(elements), history)
-                ?: return@withContext Result(false, "مش قادر أوصل للموديل — راجع مفتاح Gemini", step)
+            val planned = Planner.plan(ctx, request, ScreenDump.render(elements), history)
+            val plan = when (planned) {
+                is Planner.PlanResult.Err -> return@withContext Result(false, planned.message, step)
+                is Planner.PlanResult.Ok -> planned.plan
+            }
             lastSay = plan.say
             TomaLog.line("PLAN", plan.action, "index=${plan.index} | app=${plan.app} | ${plan.say.take(60)}")
             when (plan.action) {
                 "done" -> return@withContext Result(true, plan.say.ifBlank { "خلصت" }, step)
                 "fail" -> return@withContext Result(false, plan.say.ifBlank { "مش لاقي اللي إنت عايزه على الشاشة" }, step)
                 "open_app" -> {
-                    val ok = svc.openApp(plan.app)
-                    history.add("فتحت «${plan.app}» → ${if (ok) "اتفتح" else "مش لاقي التطبيق"}")
-                    if (!ok) return@withContext Result(false, "مش لاقي تطبيق اسمه «${plan.app}»", step)
+                    val opened = svc.openAppDetailed(plan.app)
+                    if (opened.app != null) {
+                        history.add("فتحت «${opened.app.label}» (${opened.app.pkg}) → ${if (opened.launched) "اتفتح" else "مقدرتش أفتحه"}")
+                        if (!opened.launched) {
+                            return@withContext Result(false, "لاقيت «${opened.app.label}» بس مقدرتش أفتحه", step)
+                        }
+                    } else {
+                        val near = opened.candidates.joinToString("، ")
+                        history.add("فتح «${plan.app}» → مش موجود")
+                        return@withContext Result(
+                            false,
+                            "مش لاقي تطبيق اسمه «${plan.app}»." +
+                                if (near.isNotBlank()) " أقرب اللي شايفه: $near" else " ومفيش تطبيقات قريبة من الاسم ده.",
+                            step
+                        )
+                    }
                 }
                 "tap" -> {
                     val el = elements.getOrNull(plan.index)
