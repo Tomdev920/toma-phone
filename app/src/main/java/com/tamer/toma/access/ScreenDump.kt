@@ -31,9 +31,9 @@ data class UiElement(
             if (clickable) add("ضغط")
             if (scrollable) add("سكرول")
         }.joinToString(",")
-        val b = "${bounds.left},${bounds.top}-${bounds.right},${bounds.bottom}"
         val shortName = label.take(64)
-        return if (flags.isEmpty()) "$index|$shortName|$b" else "$index|$shortName|$b|$flags"
+        // الرقم أول حاجة في السطر، ومفيش إحداثيات في القايمة اللي الموديل بيشوفها
+        return if (flags.isEmpty()) "#$index $shortName" else "#$index $shortName [$flags]"
     }
 }
 

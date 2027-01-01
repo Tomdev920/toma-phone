@@ -235,6 +235,16 @@ object AgentLoop {
                 break
             }
             if (!CommandLine.matches(cmd, elements)) {
+                val coordTap = (cmd.kind == "tap" || cmd.kind == "long_press") && cmd.label.isBlank()
+                if (coordTap) {
+                    TomaLog.line("REJECT", "tap", "coords | elements=${elements.size}")
+                    // الرفض لازم يعلّم: بنرجّع الجدول تاني مع القاعدة في نفس الرد
+                    out.append("الدوس بالرقم من الجدول، مش بالإحداثيات.\n")
+                    out.append("جدول العناصر:\n")
+                    out.append(com.tamer.toma.access.ScreenDump.render(elements).take(2500))
+                    out.append("\n")
+                    break
+                }
                 out.append("توقفت: «${raw.take(40)}» مش مطابق للشاشة\n")
                 break
             }

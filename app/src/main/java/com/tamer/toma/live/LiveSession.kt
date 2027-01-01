@@ -1143,7 +1143,12 @@ object LiveSession {
                                         .put("name", "run")
                                         // BLOCKING: الأداة تخلّص قبل ما يكمّل كلامه
                                         .put("behavior", "BLOCKING")
-                                        .put("description", "تنفيذ سطور أوامر على شاشة الموبايل. سطر واحد لكل خطوة.")
+                                        .put(
+                                            "description",
+                                            "تنفيذ خطوات على شاشة الموبايل، سطر لكل خطوة. " +
+                                                "الدوس بالرقم من جدول العناصر فقط: tap <رقم العنصر> <اسمه>. " +
+                                                "أي دوس بإحداثيات زي tap 500 500 هيتترفض."
+                                        )
                                         .put(
                                             "parameters",
                                             JSONObject()
@@ -1153,7 +1158,11 @@ object LiveSession {
                                                     JSONObject().put(
                                                         "lines",
                                                         JSONObject().put("type", "STRING")
-                                                            .put("description", "سطور الأوامر مفصولة بسطر جديد")
+                                                            .put(
+                                                                "description",
+                                                                "سطور الأوامر مفصولة بسطر جديد. " +
+                                                                    "الدوس بالرقم من الجدول مش بالإحداثيات: tap 3 زرار"
+                                                            )
                                                     )
                                                 )
                                                 .put("required", JSONArray().put("lines"))
@@ -1563,7 +1572,8 @@ object LiveSession {
     private val SYSTEM = """
         إنت تومة، مساعدة صوتية سريعة جدًا على موبايل تامر. بتنفّذي أوامر على الشاشة بأداة run.
         لما تحتاجي تعملي حاجة على الموبايل نادي run فورًا من غير أي كلام أو شرح قبله:
-        tap <رقم> <اسم> | long_press <رقم> <اسم> | type <رقم أو -> <نص> | enter | scroll <up|down>
+        الدوس بالرقم من جدول العناصر بس، مش بالإحداثيات. أي دوس بإحداثيات هيتترفض.
+        tap <رقم العنصر> <اسمه> | long_press <رقم العنصر> <اسمه> | type <رقم أو -> <نص> | enter | scroll <up|down>
         swipe <x1> <y1> <x2> <y2> | drag <x1> <y1> <x2> <y2> | back | home | recents
         open_app <باكدج> | open_link <لينك> | alarm <ساعة> <دقيقة> <اسم> | timer <ثواني> <اسم>
         reminder <نص> | call <رقم أو اسم> | sms <رقم> <نص> | toggle <wifi|bluetooth|brightness|torch>
