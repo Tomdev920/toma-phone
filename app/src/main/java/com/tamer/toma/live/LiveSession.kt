@@ -109,12 +109,14 @@ object LiveSession {
     @Volatile private var micStartedAt = 0L
     @Volatile private var micIdleLoggedAt = 0L
     @Volatile private var gatedFrames = 0L
+    @Volatile private var noiseFloor = 0
     @Volatile private var gateLoggedAt = 0L
     @Volatile private var turnArmed = false
     @Volatile private var armedUntil = 0L
     @Volatile private var energySeen = false
     @Volatile private var armedPeak = 0
     @Volatile private var sessionOpenedAt = 0L
+    @Volatile private var speechBlockedLogged = false
     @Volatile private var speechEndedAt = 0L
     @Volatile var useRealtimeConfig = true
     @Volatile private var switchedToMic = false
@@ -185,8 +187,10 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         sessionOpenedAt = SystemClock.elapsedRealtime()
+        speechBlockedLogged = false
         micMuted = 0L
         gatedFrames = 0L
+        noiseFloor = 0
         gateLoggedAt = 0L
         turnArmed = false
         armedUntil = 0L
@@ -237,8 +241,12 @@ object LiveSession {
             am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
             // من غير دي الصوت بيروح للسماعة الداخلية وبيبقى مفيش صوت مسموع
             am.isSpeakerphoneOn = true
-            am.isMicrophoneMute = false
-            TomaLog.line("LIVE", "audio-mode", "mode=${am.mode} | speaker=${am.isSpeakerphoneOn} | micMute=${am.isMicrophoneMute}")
+            // مفيش لمس لـisMicrophoneMute هنا: ده كتم على مستوى الجهاز،
+            // ولو فضل متساب بيتسرب للجلسة اللي بعدها. بنقراه للّوج بس.
+            TomaLog.line(
+                "LIVE", "audio-mode",
+                "mode=${am.mode} | speaker=${am.isSpeakerphoneOn} | deviceMicMuted=${am.isMicrophoneMute}"
+            )
         }.onFailure { TomaLog.line("LIVE", "audio-mode-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
         // إذن المايك: بنسجّل الحالة الحقيقية وبنسجّل الإذنات الممنوحة كلها،
         // عشان لو القراءة غلط تبان من أول سطر
@@ -287,6 +295,8 @@ object LiveSession {
         ws = null
         runCatching {
             audioManager?.isSpeakerphoneOn = false
+            // لو حد كتم المايك على مستوى الجهاز، بنفكّه عند الخروج
+            audioManager?.isMicrophoneMute = false
             audioManager?.mode = android.media.AudioManager.MODE_NORMAL
         }
         audioManager = null
@@ -387,6 +397,36 @@ object LiveSession {
                 ns?.enabled == true
             } else false
         }.getOrDefault(false)
+        // فحص المستوى فورًا: مايك ساكت لازم يبان، مش يتخبّى ورا البوابة
+        runCatching {
+            val probe = ByteArray(FRAME_BYTES * 3)
+            val read = opened.read(probe, 0, probe.size)
+            var p0 = 0
+            var i = 0
+            while (i + 1 < read) {
+                val v = ((probe[i].toInt() and 0xFF) or (probe[i + 1].toInt() shl 8)).toShort().toInt()
+                val a = if (v < 0) -v else v
+                if (a > p0) p0 = a
+                i += 2
+            }
+            TomaLog.line("MIC", "level", "peak=$p0 | source=$micSource")
+            if (p0 < 50) {
+                TomaLog.line("MIC", "silent", "peak=$p0 | source=$micSource")
+                if (!switchedToMic && micSource != MediaRecorder.AudioSource.MIC) {
+                    switchedToMic = true
+                    micSource = MediaRecorder.AudioSource.MIC
+                    runCatching { opened.stop() }
+                    runCatching { opened.release() }
+                    mic = null
+                    TomaLog.line("MIC", "switch", "بحوّل لـMIC بعد سكوت")
+                    startMic(ctx)
+                    return
+                }
+                appCtx?.let {
+                    com.tamer.toma.access.BubbleController.showNotice(it, "المايك مش سامع — شوف الإذن")
+                }
+            }
+        }
         TomaLog.line(
             "LIVE", "mic-start",
             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
@@ -527,13 +567,16 @@ object LiveSession {
                     }
                     // بوابة طاقة: الفريم اللي قمته تحت الأرضية مش بيتبعت.
                     // الترانسكريبر بيهلوس على السكوت، وده اللي كان بيخلي الموديل يسمع نفسه.
-                    if (peak < ENERGY_FLOOR) {
+                    // أرضية متحركة: ضجيج الغرفة * 3، وبحد أدنى ثابت
+                    noiseFloor = if (noiseFloor == 0) peak else (noiseFloor * 9 + peak) / 10
+                    val floorNow = maxOf(ENERGY_FLOOR, noiseFloor * 3)
+                    if (peak < floorNow) {
                         gatedFrames += 1
                         if (now - gateLoggedAt >= 5000) {
                             gateLoggedAt = now
                             TomaLog.line(
                                 "LIVE", "gate",
-                                "floor=$ENERGY_FLOOR | peak=$peak | gated=$gatedFrames | sent=$sentChunks"
+                                "peak=$peak | noise=$noiseFloor | floor=$floorNow | gated=$gatedFrames | sent=$sentChunks"
                             )
                         }
                         continue
@@ -735,8 +778,10 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         sessionOpenedAt = SystemClock.elapsedRealtime()
+        speechBlockedLogged = false
         micMuted = 0L
         gatedFrames = 0L
+        noiseFloor = 0
         gateLoggedAt = 0L
         turnArmed = false
         armedUntil = 0L
@@ -1176,8 +1221,16 @@ object LiveSession {
                     if (b64.isNotEmpty()) {
                         val pcm = runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull()
                         if (pcm != null) {
-                            TomaLog.line("LIVE", "audio-in", "bytes=${pcm.size} | ${inline.optString("mimeType")}")
-                            LiveSession.play(pcm)
+                            if (!LiveSession.turnArmed && SystemClock.elapsedRealtime() > LiveSession.armedUntil) {
+                                // كلام من غير دور من المستخدم: بنسكته
+                                if (!LiveSession.speechBlockedLogged) {
+                                    LiveSession.speechBlockedLogged = true
+                                    TomaLog.line("LIVE", "speech-blocked", "no-user-turn")
+                                }
+                            } else {
+                                TomaLog.line("LIVE", "audio-in", "bytes=${pcm.size} | ${inline.optString("mimeType")}")
+                                LiveSession.play(pcm)
+                            }
                         }
                     }
                 }
