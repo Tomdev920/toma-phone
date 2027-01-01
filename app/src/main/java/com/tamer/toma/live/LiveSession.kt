@@ -48,6 +48,8 @@ object LiveSession {
     private const val MIC_GAIN = 3.0
     /** قمة تعني إنه بيتكلم فعلًا وسط رد تومة. */
     private const val BARGE_PEAK = 4000
+    /** تحت الرقم ده الفريم سكوت مش كلام. */
+    private const val ENERGY_FLOOR = 250
     private const val IDLE_CLOSE_MS = 60_000L
     private const val MAX_SESSION_MS = 10 * 60_000L
 
@@ -95,6 +97,10 @@ object LiveSession {
     @Volatile private var windowMax = 0
     @Volatile private var micStartedAt = 0L
     @Volatile private var micIdleLoggedAt = 0L
+    @Volatile private var gatedFrames = 0L
+    @Volatile private var gateLoggedAt = 0L
+    @Volatile private var turnArmed = false
+    @Volatile private var armedUntil = 0L
     @Volatile private var speechEndedAt = 0L
     @Volatile var useRealtimeConfig = true
     @Volatile private var switchedToMic = false
@@ -163,6 +169,10 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         micMuted = 0L
+        gatedFrames = 0L
+        gateLoggedAt = 0L
+        turnArmed = false
+        armedUntil = 0L
         muteSince = 0L
         muteLogged = false
         windowMax = 0
@@ -493,6 +503,19 @@ object LiveSession {
                         micLoggedAt = now
                         micPeak = 0
                     }
+                    // بوابة طاقة: الفريم اللي قمته تحت الأرضية مش بيتبعت.
+                    // الترانسكريبر بيهلوس على السكوت، وده اللي كان بيخلي الموديل يسمع نفسه.
+                    if (peak < ENERGY_FLOOR) {
+                        gatedFrames += 1
+                        if (now - gateLoggedAt >= 5000) {
+                            gateLoggedAt = now
+                            TomaLog.line(
+                                "LIVE", "gate",
+                                "floor=$ENERGY_FLOOR | peak=$peak | gated=$gatedFrames | sent=$sentChunks"
+                            )
+                        }
+                        continue
+                    }
                     val b64 = Base64.encodeToString(pcmOut, Base64.NO_WRAP)
                     val blob = JSONObject()
                         .put("mimeType", "audio/pcm;rate=$MIC_RATE")
@@ -681,6 +704,10 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         micMuted = 0L
+        gatedFrames = 0L
+        gateLoggedAt = 0L
+        turnArmed = false
+        armedUntil = 0L
         muteSince = 0L
         muteLogged = false
         framesSkipped = 0L
@@ -699,12 +726,16 @@ object LiveSession {
         audioField = true
         openAt = 0L
         speechEndedAt = 0L
+        // أي أداة جاية من الجلسة الميتة بتترمي، مش بتتنفّذ على شاشة اتغيرت
+        turnArmed = false
+        armedUntil = 0L
         val old = ws
         ws = null
         runCatching { old?.cancel() }
+        val reopenAt = SystemClock.elapsedRealtime()
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
         ws = http.newWebSocket(req, Listener(model))
-        TomaLog.line("LIVE", "reopen", "model=$model")
+        TomaLog.line("LIVE", "reopen", "model=$model | ${SystemClock.elapsedRealtime() - reopenAt}ms")
         return null
     }
 
@@ -1065,6 +1096,9 @@ object LiveSession {
                 }
             }
             sc?.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
+                turnArmed = true
+                // سماحية ٢٠ ثانية بعد آخر كلام: بعض أدوات الموديل بتيجي بعد turnComplete
+                armedUntil = SystemClock.elapsedRealtime() + 20_000
                 heardText = (heardText + it)
                 TomaLog.line("LIVE", "heard", it.take(160))
                 com.tamer.toma.voice.VoiceRunner.setHeard(heardText.take(200))
@@ -1107,11 +1141,35 @@ object LiveSession {
                 LiveSession.speaking = false
                 heardText = ""
                 saidText = ""
+                turnArmed = false
                 com.tamer.toma.voice.VoiceRunner.resetInstant()
                 VoiceRunner.setPhase("listen")
             }
             // أداة
             val calls = o.optJSONObject("toolCall")?.optJSONArray("functionCalls")
+            if (calls != null && calls.length() > 0 &&
+                !turnArmed && SystemClock.elapsedRealtime() > armedUntil
+            ) {
+                // مفيش كلام من المستخدم في الدور ده — بنرفض التنفيذ
+                val c0 = calls.optJSONObject(0)
+                val id0 = c0?.optString("id").orEmpty()
+                TomaLog.line(
+                    "LIVE", "tool-blocked",
+                    "no-user-speech | peak=${micPeak} | heard=${heardText.take(40)}"
+                )
+                val resp = JSONObject().put(
+                    "toolResponse",
+                    JSONObject().put(
+                        "functionResponses",
+                        JSONArray().put(
+                            JSONObject().put("id", id0).put("name", "run")
+                                .put("response", JSONObject().put("result", "مفيش كلام من المستخدم — استنى"))
+                        )
+                    )
+                )
+                webSocket.send(resp.toString())
+                return
+            }
             if (calls != null && calls.length() > 0) {
                 val c = calls.optJSONObject(0) ?: return
                 val id = c.optString("id")

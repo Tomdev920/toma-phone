@@ -153,6 +153,8 @@ object VoiceRunner {
         val mySeq = seq
         runJob?.cancel()
         state.value = state.value.copy(busy = true, lastSay = "")
+        // أي جملة بتوصل للموديل معناها إن المطابق اللحظي ما لقاش حاجة
+        TomaLog.line("QUICK", "miss", text.take(80))
         TomaLog.line("CMD", "start", "#$mySeq | ${text.take(60)}")
         runJob = scope.launch {
             val res = AgentLoop.run(ctx, text)

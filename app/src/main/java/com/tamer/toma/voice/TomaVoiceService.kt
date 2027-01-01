@@ -25,6 +25,11 @@ class TomaVoiceService : Service() {
         private const val ID = 4201
 
         fun start(ctx: Context) {
+            // لو الخدمة شغالة مش بنعيد بدئها — إعادة البدء بتفتح نافذة الـ5 ثواني تاني
+            if (running) {
+                TomaLog.line("LOOP", "fgs-already", "الخدمة شغالة")
+                return
+            }
             runCatching {
                 val i = Intent(ctx, TomaVoiceService::class.java)
                 if (android.os.Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i)
@@ -42,8 +47,14 @@ class TomaVoiceService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    /** أول حاجة في دورة الحياة: إشعار الخدمة قبل أي شغل ممكن يتأخر. */
+    override fun onCreate() {
+        super.onCreate()
         running = true
+        promote()
+    }
+
+    private fun promote() {
         runCatching {
             val nm = getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL) == null) {
@@ -64,6 +75,11 @@ class TomaVoiceService : Service() {
                 .build()
             startForeground(ID, n)
         }.onFailure { TomaLog.line("LOOP", "fgs-failed", "${it.message ?: ""}".take(120)) }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        running = true
+        promote()
         return START_STICKY
     }
 

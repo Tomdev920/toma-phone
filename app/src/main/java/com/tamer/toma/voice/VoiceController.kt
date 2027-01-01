@@ -120,6 +120,11 @@ object VoiceController {
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "المستمع مشغول — جرّب تاني"
                     else -> "خطأ تعرّف ($error)"
                 }
+                // 5 = ERROR_CLIENT: إحنا اللي قفلنا المستمع، مش فشل حقيقي
+                if (error == SpeechRecognizer.ERROR_CLIENT) {
+                    TomaLog.line("VOICE", "stt-cancel", "$error | إحنا قافلينه")
+                    return@safe
+                }
                 TomaLog.line("VOICE", "stt-error", "$error | $why")
                 onError(why)
             }

@@ -73,7 +73,19 @@ object Instant {
         "الرسايل" to Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.APP_MESSAGING")
     )
 
-    private val OPEN_VERBS = listOf("افتح", "شغل", "فتح", "افتحي", "شغلي", "open")
+    private val OPEN_VERBS = listOf(
+        "افتح", "شغل", "فتح", "افتحي", "شغلي", "ادخل", "هات", "وريني",
+        "open", "launch", "start"
+    )
+
+    /**
+     * هيكل الحروف: بعد التطبيع بنشيل أل التعريف والمدود (ا و ي ه) والمسافات.
+     * «وتساب» و«واتساب» و«وتس اب» كلهم بيطلعوا نفس الهيكل.
+     */
+    private fun skel(s: String): String = norm(s)
+        .split(" ")
+        .joinToString("") { w -> w.removePrefix("ال") }
+        .replace(Regex("[اويىهء]"), "")
     private val CLOSE_VERBS = listOf("اقفل التطبيق", "اقفل", "close app")
 
     private fun norm(s: String): String = s
@@ -181,12 +193,22 @@ object Instant {
             ?: apps.firstOrNull { norm(it.label).startsWith(target) && target.length >= 3 }
             ?: apps.filter { target.length >= 4 && dist(norm(it.label), target) <= 1 }
                 .minByOrNull { dist(norm(it.label), target) }
+            // مطابقة على الهيكل: بتغطي «وتساب/واتساب/وتس اب/whats»
+            ?: run {
+                val ts = skel(target)
+                if (ts.length < 3) null else apps
+                    .map { it to skel(it.label) }
+                    .filter { (_, ls) -> ls.isNotEmpty() && (ls == ts || ls.startsWith(ts) || dist(ls, ts) <= 1) }
+                    .minByOrNull { (_, ls) -> dist(ls, ts) }
+                    ?.first
+            }
         if (exact != null) return Hit("app", exact.pkg, "فتحت ${exact.label}")
 
         // ٢) موقع معروف
         val site = SITES.firstOrNull { (name, _, _) ->
             val n = norm(name)
-            n == target || target.startsWith(n) || (target.length >= 4 && n.startsWith(target))
+            n == target || target.startsWith(n) || (target.length >= 4 && n.startsWith(target)) ||
+                (skel(name).length >= 3 && skel(name) == skel(target))
         }
         if (site != null) return Hit("link", site.second, "فتحت ${site.third}")
 
