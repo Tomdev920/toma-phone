@@ -380,7 +380,7 @@ object Planner {
             val arr = o.optJSONArray("list") ?: return emptyList<Model>() to 0L
             val list = (0 until arr.length()).mapNotNull { i ->
                 val m = arr.optJSONObject(i) ?: return@mapNotNull null
-                Model(m.optString("id"), m.optString("display"))
+                Model(m.optString("id"), m.optString("display"), m.optBoolean("bidi", false))
             }
             list to at
         }.getOrDefault(emptyList<Model>() to 0L)
@@ -390,7 +390,9 @@ object Planner {
         val c = modelsCtx ?: return
         runCatching {
             val arr = JSONArray()
-            list.forEach { arr.put(JSONObject().put("id", it.id).put("display", it.display)) }
+            list.forEach {
+                arr.put(JSONObject().put("id", it.id).put("display", it.display).put("bidi", it.bidi))
+            }
             c.filesDir.resolve("models.json")
                 .writeText(JSONObject().put("at", System.currentTimeMillis()).put("list", arr).toString())
         }.onFailure { TomaLog.line("MODELS", "cache-fail", "${it.message ?: ""}") }

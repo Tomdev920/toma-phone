@@ -51,6 +51,7 @@ object BubbleController {
     private val flippedState = mutableStateOf(false)
     private var owner: OverlayOwner? = null
     private var lastTapAt = 0L
+    private var permSticky = false
 
     /** ComposeView جوه overlay محتاج LifecycleOwner وSavedStateRegistry بنفسه. */
     private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
@@ -318,8 +319,50 @@ object BubbleController {
     }
 
     /** بيعرض اللي اتسمع ورد تومة جنب الفقاعة، ويخفيهم لوحدهم بعد شوية. */
+    /** إذن المايك ناقص: اللوحة بتفضل ظاهرة والدوسة بتفتح إعدادات التطبيق. */
+    fun showMicPermission(ctx: Context) {
+        main.post {
+            val p = panel ?: return@post
+            val plp = panelParams ?: return@post
+            val manager = wm ?: return@post
+            permSticky = true
+            p.text = "محتاج إذن المايك عشان أسمعك — دوس هنا"
+            plp.flags = plp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            runCatching { manager.updateViewLayout(p, plp) }
+            p.isClickable = true
+            p.setOnClickListener {
+                runCatching {
+                    ctx.startActivity(
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", ctx.packageName, null)
+                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    TomaLog.line("BUBBLE", "mic-perm", "فتحت إعدادات التطبيق")
+                }
+            }
+            p.visibility = View.VISIBLE
+            panelShownAt = System.currentTimeMillis()
+        }
+    }
+
+    fun clearMicPermission() {
+        main.post {
+            if (!permSticky) return@post
+            permSticky = false
+            val p = panel ?: return@post
+            val plp = panelParams ?: return@post
+            p.setOnClickListener(null)
+            p.isClickable = false
+            plp.flags = plp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            runCatching { wm?.updateViewLayout(p, plp) }
+            p.visibility = View.GONE
+        }
+    }
+
     private fun updatePanel(ctx: Context) {
         val p = panel ?: return
+        if (permSticky) return
         val st = VoiceRunner.state.value
         val bubbleParams = params ?: return
         val plp = panelParams ?: return

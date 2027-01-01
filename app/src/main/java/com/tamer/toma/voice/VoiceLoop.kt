@@ -44,10 +44,17 @@ object VoiceLoop {
             VoiceController.stopSpeaking()
             val err = com.tamer.toma.live.LiveSession.start(app)
             if (err == null) {
+                com.tamer.toma.access.BubbleController.clearMicPermission()
                 active = true
                 ctx = app
                 lastPartial = ""
                 TomaLog.line("LOOP", "live", "جلسة Live فتحت")
+                return
+            }
+            if (err.contains("إذن")) {
+                // مش هنروح للوضع الحالي: هو كمان محتاج مايك
+                TomaLog.line("LOOP", "live-no-perm", err)
+                com.tamer.toma.access.BubbleController.showMicPermission(app)
                 return
             }
             TomaLog.line("LOOP", "live-failed", "$err — رجعت للوضع الحالي")

@@ -170,16 +170,29 @@ object LiveSession {
             am.isMicrophoneMute = false
             TomaLog.line("LIVE", "audio-mode", "mode=${am.mode} | speaker=${am.isSpeakerphoneOn} | micMute=${am.isMicrophoneMute}")
         }.onFailure { TomaLog.line("LIVE", "audio-mode-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
+        // إذن المايك: بنسجّل الحالة الحقيقية وبنسجّل الإذنات الممنوحة كلها،
+        // عشان لو القراءة غلط تبان من أول سطر
+        val granted = runCatching {
+            app.packageManager.getPackageInfo(
+                app.packageName,
+                android.content.pm.PackageManager.GET_PERMISSIONS
+            ).requestedPermissions.orEmpty().filter {
+                app.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            }.toList()
+        }.getOrDefault(emptyList())
+        val micOk = granted.contains(android.Manifest.permission.RECORD_AUDIO)
+        TomaLog.line("LIVE", "perms", "record=$micOk | granted=$granted")
+        if (!micOk) {
+            TomaLog.line("LIVE", "mic-denied", "إذن المايك مش متفعّل — مش هفتح الجلسة")
+            active.set(false)
+            appCtx?.let { Prefs.setLive(it, false) }
+            return "إذن المايك مش متفعّل"
+        }
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
         ws = http.newWebSocket(req, Listener(model))
         // المايك مش بيفتح غير بعد setupComplete
         startGuard(app)
-        val micOk = runCatching {
-            app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
         TomaLog.line("LIVE", "start", "model=$model | micPerm=$micOk | resume=${resumeHandle.isNotEmpty()}")
-        if (!micOk) TomaLog.line("LIVE", "mic-denied", "إذن المايك مش متفعّل — الصوت الطالع هيبقى ساكت")
         return null
     }
 
@@ -254,13 +267,14 @@ object LiveSession {
         var attempt = 0
         while (attempt < 6 && rec == null) {
             attempt += 1
+            var err: String? = null
             val r = runCatching {
                 AudioRecord(
                     micSource,
                     MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                     bufSize
                 )
-            }.getOrNull()
+            }.onFailure { err = "${it.javaClass.simpleName}: ${it.message}" }.getOrNull()
             if (r != null && r.state == AudioRecord.STATE_INITIALIZED) {
                 runCatching { r.startRecording() }
                 if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) rec = r
@@ -269,7 +283,12 @@ object LiveSession {
                 runCatching { r?.release() }
             }
             if (rec == null) {
-                TomaLog.line("LIVE", "mic-try", "محاولة $attempt فشلت | source=$micSource")
+                // تفاصيل أول فشل بس — الباقي بيكرر نفس الحاجة
+                TomaLog.line(
+                    "LIVE", "mic-try",
+                    "محاولة $attempt فشلت | source=$micSource | state=${r?.state ?: -1} | " +
+                        (err ?: "recordingState=${r?.recordingState ?: -1}")
+                )
                 Thread.sleep(150)
             }
         }
