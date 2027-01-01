@@ -50,7 +50,6 @@ object LiveSession {
     /** قمة تعني إنه بيتكلم فعلًا وسط رد تومة. */
     private const val BARGE_PEAK = 4000
     /** تحت الرقم ده الفريم سكوت مش كلام. */
-    private const val ENERGY_FLOOR = 250
     /** أقصى عمر للجلسة قبل تدوير هادي. */
     private const val ROTATE_MS = 45_000L
     private const val IDLE_CLOSE_MS = 60_000L
@@ -121,6 +120,8 @@ object LiveSession {
     /** الفحص مرة واحدة بس في عمر العملية. */
     @Volatile private var probed = false
     @Volatile private var rollingMax = 0
+    @Volatile private var zeroSince = 0L
+    @Volatile private var zeroReported = false
     @Volatile private var audioFirstLogged = false
     private var savedMusicVolume = -1
     private var focusRequest: android.media.AudioFocusRequest? = null
@@ -425,15 +426,7 @@ object LiveSession {
             runCatching { it.release() }
             mic = null
         }
-        com.tamer.toma.voice.MicPick.ensure()
-        if (com.tamer.toma.voice.MicPick.failed) {
-            TomaLog.line("MIC", "unavailable", "كل المصادر فشلت تفتح أو تقرأ")
-            appCtx?.let { com.tamer.toma.access.BubbleController.showNotice(it, "مش قادر أوصل للمايك") }
-            stop("المايك مش متاح")
-            return
-        }
-        micSource = com.tamer.toma.voice.MicPick.source
-        TomaLog.line("MIC", "source", "using=$micSource | live-recorders=1")
+        micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
         audioManager?.let { muteMediaForMic(it) }
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -514,6 +507,10 @@ object LiveSession {
             }
         }
         TomaLog.line(
+            "MIC", "open",
+            "source=$micSource | state=${opened.state} | recording=${runCatching { opened.recordingState }.getOrDefault(-1)}"
+        )
+        TomaLog.line(
             "LIVE", "mic-start",
             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
                 "aec=$aecOn | ns=$nsOn | fx=${if (fxOn) "call" else "off(MIC)"} | gain=x${fmtGain()}"
@@ -571,6 +568,14 @@ object LiveSession {
                     muteLogged = false
                 }
                 if (n <= 0) {
+                    if (zeroSince == 0L) zeroSince = SystemClock.elapsedRealtime()
+                    if (SystemClock.elapsedRealtime() - zeroSince > 3000 && !zeroReported) {
+                        zeroReported = true
+                        TomaLog.line("MIC", "zero", "٣ ثواني من غير أي بايت")
+                        appCtx?.let {
+                            com.tamer.toma.access.BubbleController.showNotice(it, "مش قادر أوصل للمايك")
+                        }
+                    }
                     micBad += 1
                     val now = SystemClock.elapsedRealtime()
                     if (now - micBadLoggedAt > 1000) {
@@ -634,50 +639,13 @@ object LiveSession {
                         gi += 2
                     }
                     if (gPeak > micPeak) micPeak = gPeak
-                    if (gPeak >= maxOf(8, rollingMax * 15 / 100)) lastAudibleAt = now
                     if (now - micLoggedAt >= 5000) {
-                        TomaLog.line(
-                            "LIVE", "mic",
-                            "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | " +
-                                "gain=x${fmtGain()} | skipped=$micMuted | ${now - micLoggedAt}ms"
-                        )
-                        // مكسب ثابت من أول ثانية (مش تدرّج) + ليميتر عند المدى الكامل.
-                        // لو القمة لسه واطية على VOICE_COMMUNICATION بنحوّل لـMIC مرة واحدة.
-                        windowMax = maxOf(micPeak, (windowMax * 2) / 3)
-                        if (!switchedToMic && micSource != MediaRecorder.AudioSource.MIC &&
-                            now - micStartedAt > 3000 && windowMax < 500
-                        ) {
-                            switchedToMic = true
-                            TomaLog.line("LIVE", "mic-switch", "peak=$windowMax واطي — بحوّل لـMIC")
-                            runCatching { opened.stop() }
-                            runCatching { opened.release() }
-                            mic = null
-                            micSource = MediaRecorder.AudioSource.MIC
-                            startMic(ctx)
-                            return@launch
-                        }
+                        TomaLog.line("MIC", "read", "n=$n | raw-peak=$peak | gain=x${fmtGain()}")
                         micLoggedAt = now
-                        micPeak = 0
                     }
-                    // بوابة طاقة: الفريم اللي قمته تحت الأرضية مش بيتبعت.
-                    // الترانسكريبر بيهلوس على السكوت، وده اللي كان بيخلي الموديل يسمع نفسه.
-                    // أرضية متحركة: ضجيج الغرفة * 3، وبحد أدنى ثابت
-                    // مفيش رقم صوت مطلق: الأرضية نسبة من قمة الجهاز نفسه
-                    if (gPeak > rollingMax) rollingMax = gPeak
-                    rollingMax = (rollingMax * 995) / 1000
-                    val floorNow = maxOf(8, rollingMax * 15 / 100)
-                    if (gPeak < floorNow) {
-                        gatedFrames += 1
-                        if (now - gateLoggedAt >= 5000) {
-                            gateLoggedAt = now
-                            TomaLog.line(
-                                "LIVE", "gate",
-                                "raw=$peak | gain=x${fmtGain()} | peak=$gPeak | floor=$floorNow | " +
-                                    "rolling=$rollingMax | gated=$gatedFrames | sent=$sentChunks"
-                            )
-                        }
-                        continue
-                    }
+                    // مفيش بوابة ومفيش أرضية: كل فريم بيرجع من الريكوردر بيتبعت.
+                    // السيرفر هو اللي بيقرر بداية ونهاية الكلام. القمة للمعلومة بس.
+                    if (gPeak > 0) lastAudibleAt = now
                     val b64 = Base64.encodeToString(pcmOut, Base64.NO_WRAP)
                     val blob = JSONObject()
                         .put("mimeType", "audio/pcm;rate=$MIC_RATE")
@@ -701,10 +669,11 @@ object LiveSession {
                             audioFirstLogged = true
                             TomaLog.line(
                                 "LIVE", "audio-first",
-                                "raw=$peak | gain=x${fmtGain()} | peak=$gPeak | floor=$floorNow"
+                                "raw=$peak | gain=x${fmtGain()} | peak=$gPeak"
                             )
                         }
                         sentChunks += 1
+                        TomaLog.line("LIVE", "send", "bytes=${pcmOut.size} | total=$sentChunks")
                         // طاقة حقيقية عدّت البوابة في الدور ده
                         if (!energySeen) {
                             // أول صوت في الدور: نبدأ قراءة الشاشة بدل ما نستنى آخر الجملة
@@ -1306,8 +1275,8 @@ object LiveSession {
                 if (LiveSession.mic == null) {
                     LiveSession.appCtx?.let { c -> LiveSession.scope.launch { LiveSession.startMic(c) } }
                 }
-                LiveSession.forceFrame = true
-                LiveSession.appCtx?.let { c -> LiveSession.startScreen(c) }
+                // مفيش فريم شاشة عند فتح الجلسة — الفتح بيبعت صوت بس
+                TomaLog.line("VIDEO", "hold", "session-open")
             }
             // استئناف + goAway + إلغاء الأدوات
             o.optJSONObject("sessionResumptionUpdate")?.let {
