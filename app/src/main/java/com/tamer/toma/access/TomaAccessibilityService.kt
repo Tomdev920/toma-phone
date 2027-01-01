@@ -20,6 +20,9 @@ class TomaAccessibilityService : AccessibilityService() {
         var instance: TomaAccessibilityService? = null
             private set
         fun isConnected(): Boolean = instance != null
+
+        /** آخر لحظة الشاشة اتغير فيها فعلًا (من غير تطبيقنا). */
+        @Volatile var contentChangedAt = 0L
     }
 
     private var lastElements: List<UiElement> = emptyList()
@@ -43,6 +46,12 @@ class TomaAccessibilityService : AccessibilityService() {
             // أحداث تطبيقنا نفسه (الفقاعة واللوحة) مش بتتحسب — وإلا كنا بنستنى نفسنا
             if (pkg.isNotEmpty() && pkg != packageName) {
                 lastForeignEventAt = System.currentTimeMillis()
+                // ختم تغيير المحتوى: عليه بنقرر نصور ولا لأ، قبل أي screenshot
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                    event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                ) {
+                    contentChangedAt = System.currentTimeMillis()
+                }
             }
         }.onFailure { TomaLog.line("A11Y", "event-error", (it.message ?: "").take(100)) }
     }

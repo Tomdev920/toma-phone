@@ -120,6 +120,8 @@ object LiveSession {
     @Volatile private var mediaMuted = false
     /** الفحص مرة واحدة بس في عمر العملية. */
     @Volatile private var probed = false
+    @Volatile private var videoBytes = 0L
+    @Volatile private var videoRateAt = 0L
     private var savedMusicVolume = -1
     private var focusRequest: android.media.AudioFocusRequest? = null
     @Volatile private var speechEndedAt = 0L
@@ -409,6 +411,22 @@ object LiveSession {
     }
 
     fun startMic(ctx: Context) {
+        // ريكوردر واحد بس: أي واحد قديم بيتقفل الأول، وإلا التاني بياخد سكوت رقمي
+        mic?.let {
+            TomaLog.line("MIC", "stale-released", "state=${runCatching { it.recordingState }.getOrDefault(-1)}")
+            runCatching { it.stop() }
+            runCatching { it.release() }
+            mic = null
+        }
+        com.tamer.toma.voice.MicPick.ensure()
+        if (com.tamer.toma.voice.MicPick.failed) {
+            TomaLog.line("MIC", "unavailable", "مفيش مصدر صوت شغال")
+            appCtx?.let { com.tamer.toma.access.BubbleController.showNotice(it, "مش قادر أوصل للمايك") }
+            stop("المايك مش متاح")
+            return
+        }
+        micSource = com.tamer.toma.voice.MicPick.source
+        TomaLog.line("MIC", "source", "using=$micSource | live-recorders=1")
         audioManager?.let { muteMediaForMic(it) }
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -466,28 +484,6 @@ object LiveSession {
                 ns?.enabled == true
             } else false
         }.getOrDefault(false)
-        // فحص المستوى: مرة واحدة في عمر العملية، وبيتسجل بس.
-        // السكوت مش دليل على مايك بايظ — اللي مش بيتكلم بيبان زي المايك الميت بالظبط.
-        // وممنوع نغيّر المصدر تلقائيًا: VOICE_COMMUNICATION مع AEC وNS هو اللي بيمنع
-        // إننا نسمع صوتنا، والتنازل عنه بيرجّع الصدى.
-        runCatching {
-            if (probed) return@runCatching
-            probed = true
-            val probe = ByteArray(FRAME_BYTES * 3)
-            val read = opened.read(probe, 0, probe.size)
-            var p0 = 0
-            var i = 0
-            while (i + 1 < read) {
-                val v = ((probe[i].toInt() and 0xFF) or (probe[i + 1].toInt() shl 8)).toShort().toInt()
-                val a = if (v < 0) -v else v
-                if (a > p0) p0 = a
-                i += 2
-            }
-            TomaLog.line("MIC", "level", "peak=$p0 | source=$micSource")
-            if (p0 < 50) {
-                TomaLog.line("MIC", "silent", "peak=$p0 | source=$micSource | المصدر زي ما هو")
-            }
-        }
         TomaLog.line(
             "LIVE", "mic-start",
             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
@@ -608,6 +604,11 @@ object LiveSession {
                             "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | " +
                                 "gain=x${fmtGain()} | skipped=$micMuted | ${now - micLoggedAt}ms"
                         )
+                        TomaLog.line(
+                            "MIC", "raw",
+                            "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | " +
+                                "read=$n | peak=$peak | gain=x${fmtGain()}"
+                        )
                         // مكسب ثابت من أول ثانية (مش تدرّج) + ليميتر عند المدى الكامل.
                         // لو القمة لسه واطية على VOICE_COMMUNICATION بنحوّل لـMIC مرة واحدة.
                         windowMax = maxOf(micPeak, (windowMax * 2) / 3)
@@ -723,6 +724,23 @@ object LiveSession {
                 // ولا لما مفيش مايك شغال ولا الموديل مشغول
                 if (micChunks == 0L && !speaking) continue
                 val pkg = runCatching { svc.currentPackage() }.getOrDefault("?")
+                // تطبيقنا نفسه: مفيش فريمات — هو بيقرا اللوج
+                if (pkg == appCtx?.packageName) {
+                    if (lastSkipReason != "own") {
+                        lastSkipReason = "own"
+                        TomaLog.line("VIDEO", "hold", "own-app")
+                    }
+                    continue
+                }
+                // قرار التصوير من الأحداث، قبل أي screenshot
+                val changedAt = com.tamer.toma.access.TomaAccessibilityService.contentChangedAt
+                if (!forceFrame && changedAt <= lastFrameAt) {
+                    if (lastSkipReason != "unchanged") {
+                        lastSkipReason = "unchanged"
+                        TomaLog.line("VIDEO", "hold", "unchanged")
+                    }
+                    continue
+                }
                 val els = runCatching { svc.dumpScreen() }.getOrDefault(emptyList())
                 val numbered = runCatching { com.tamer.toma.access.ScreenDump.render(els) }.getOrDefault("")
                 // بصمة الشاشة: الباكدج + كل عنصر بلبه وقيمته وحدوده ومعرّفه وأعلامه
@@ -811,6 +829,20 @@ object LiveSession {
                         "LIVE", "video",
                         "n=$framesSent | bytes=${frame.size} | skipped=$framesSkipped | pkg=$pkg"
                     )
+                    videoBytes += frame.size.toLong()
+                    val vNow = SystemClock.elapsedRealtime()
+                    if (videoRateAt == 0L) videoRateAt = vNow
+                    if (vNow - videoRateAt >= 60_000) {
+                        TomaLog.line(
+                            "VIDEO", "rate",
+                            "frames=$framesSent | skipped=$framesSkipped | bytes=$videoBytes | " +
+                                "${(vNow - videoRateAt) / 1000}s"
+                        )
+                        framesSent = 0
+                        framesSkipped = 0
+                        videoBytes = 0
+                        videoRateAt = vNow
+                    }
                 }
             }
         }
