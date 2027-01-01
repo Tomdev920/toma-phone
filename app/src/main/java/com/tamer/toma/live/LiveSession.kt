@@ -189,7 +189,7 @@ object LiveSession {
         android.media.AudioDeviceInfo.TYPE_FM_TUNER -> "fm"
         android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC + 1000 -> "other"
         else -> "type$type"
-    }.get()
+    }
 
     /** كام مللي ثانية من غير صوت مسموع — للفقاعة. */
     fun silentForMs(): Long {
@@ -475,7 +475,6 @@ object LiveSession {
             }
             TomaLog.line("MIC", "devices", list.ifBlank { "مفيش" })
             val routed = runCatching { opened.routedDevice }.getOrNull()
-                ?: runCatching { opened.recordingInfo.preferredDevice }.getOrNull()
             TomaLog.line(
                 "MIC", "routed",
                 routed?.let { "${devTypeName(it.type)}:${it.productName}" } ?: "غير معروف"
