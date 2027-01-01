@@ -559,6 +559,12 @@ object LiveSession {
                     if (ok) {
                         sentChunks += 1
                         // طاقة حقيقية عدّت البوابة في الدور ده
+                        if (!energySeen) {
+                            // أول صوت في الدور: نبدأ قراءة الشاشة بدل ما نستنى آخر الجملة
+                            com.tamer.toma.access.Prefetch.start(
+                                com.tamer.toma.access.TomaAccessibilityService.instance
+                            )
+                        }
                         energySeen = true
                         if (peak > armedPeak) armedPeak = peak
                         // لو بعتنا صوت كفاية والسيرفر لسه ما ردّش بأي serverContent،

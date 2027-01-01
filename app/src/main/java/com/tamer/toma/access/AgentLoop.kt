@@ -213,7 +213,8 @@ object AgentLoop {
         val appCtx = ctx.applicationContext
         val svc = TomaAccessibilityService.instance
             ?: return@withContext "خدمة الوصول مش شغالة"
-        var elements = svc.dumpScreen()
+        // قراءة الشاشة ممكن تكون اتعملت وقت الكلام — بناخدها لو لسه طازة
+        var elements = Prefetch.take(svc) ?: svc.dumpScreen()
         svc.setElements(elements)
         val out = StringBuilder()
         for (raw in lines.take(MAX_STEPS)) {

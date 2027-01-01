@@ -68,7 +68,11 @@ object VoiceRunner {
                 state.value = state.value.copy(listening = false)
                 say(ctx, why)
             },
-            onSpeechStart = null,
+            onSpeechStart = {
+                com.tamer.toma.access.Prefetch.start(
+                    com.tamer.toma.access.TomaAccessibilityService.instance
+                )
+            },
             onAmp = { setAmp(it) }
         )
     }
