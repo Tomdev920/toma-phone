@@ -6,6 +6,7 @@ import com.tamer.toma.access.AgentLoop
 import com.tamer.toma.access.TomaAccessibilityService
 import com.tamer.toma.data.CommandLog
 import com.tamer.toma.data.Prefs
+import com.tamer.toma.data.RecentCommands
 import com.tamer.toma.data.TomaLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,7 @@ object VoiceRunner {
             }
             state.value = state.value.copy(busy = false, lastSay = res.say)
             CommandLog.add(ctx, text, res.say, res.ok)
+            RecentCommands.add(ctx, text, res.say, res.ok)
             VoiceController.speak(res.say)
         }
     }

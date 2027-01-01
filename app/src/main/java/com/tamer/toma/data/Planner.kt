@@ -95,6 +95,12 @@ object Planner {
         - اختار رقم عنصر من قايمة الشاشة بس، وباكدج من قايمة التطبيقات بس.
         - لو الشاشة ما اتغيرتش بعد أكشن، متكرّرش نفس الأكشن — جرّب حاجة تانية أو قول fail.
         - ممنوع تخترع رقم أو باكدج مش موجود في القوايم.
+        - اسم التطبيق اللي إنت جواه بيتبعتلك بالعربي وجنبه الباكدج. لو تامر قال اسم تطبيق،
+          دوّر عليه في قايمة التطبيقات؛ ولو مش لاقيه شوف اللي إنت جواه — متقولش «مش لاقي التطبيق»
+          وإنت جوّاه.
+        - لو الطلب قصير ومش واضح لوحده زي «اتأكد تاني» أو «كمّل» أو «تاني» أو «لأ مش كده»،
+          فهو بيكمّل الأمر اللي قبله: افهمه من «آخر أوامر قبل كده» وكمّل من غير ما تسأل
+          «مش فاهم».
         - لو مفيش عنصر بيطابق الطلب، ارجّع fail وقول السبب في say.
         - متختارش عنصر مالوش علاقة. متدوسش على "إعلان" أو "إغلاق" من نفسك.
         - say: جملة قصيرة بالمصري بتقول اللي هتعمله أو اللي حصل.
@@ -106,14 +112,25 @@ object Planner {
         request: String,
         apps: String,
         screen: String,
-        history: List<String>
+        history: List<String>,
+        foreground: String = "",
+        recent: String = ""
     ): PlanResult {
         val key = Prefs.geminiKey(ctx)
         if (key.isEmpty()) return PlanResult.Err("مفيش مفتاح Gemini محفوظ — اكتبه في الشاشة واضغط «حفظ المفتاح»")
 
         val historyText = if (history.isEmpty()) "(لسه مفيش خطوات)" else history.joinToString("\n")
+        val fgBlock = if (foreground.isBlank()) "(مش عارف إنت جوه إيه)"
+        else "إنت دلوقتي جوه: $foreground"
+        val recentBlock = if (recent.isBlank()) "(مفيش أوامر قبل كده)"
+        else recent
         val prompt = """
             طلب تامر: $request
+
+            $fgBlock
+
+            آخر أوامر قبل كده (الأحدث تحت):
+            $recentBlock
 
             اللي عملته لحد دلوقتي:
             $historyText

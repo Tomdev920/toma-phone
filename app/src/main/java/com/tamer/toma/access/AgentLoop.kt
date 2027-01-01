@@ -4,6 +4,7 @@ import android.content.Context
 import com.tamer.toma.data.AppIndex
 import com.tamer.toma.data.DirectActions
 import com.tamer.toma.data.Planner
+import com.tamer.toma.data.RecentCommands
 import com.tamer.toma.data.TomaLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -108,7 +109,14 @@ object AgentLoop {
             }
             val screenText = if (svc == null) "(خدمة الوصول مقفولة — الشاشة مش متاحة؛ الطريق المباشر شغال)"
             else ScreenDump.render(elements)
-            val planned = Planner.plan(appCtx, request, appsText, screenText, history)
+            val fgPkg = svc?.currentPackage().orEmpty()
+            val fgLabel = AppIndex.labelOf(appCtx.packageManager, fgPkg)
+            val foreground = if (fgPkg.isBlank()) "" else "$fgLabel ($fgPkg)"
+            val planned = Planner.plan(
+                appCtx, request, appsText, screenText, history,
+                foreground = foreground,
+                recent = RecentCommands.render(appCtx)
+            )
             val plan = when (planned) {
                 is Planner.PlanResult.Err -> return@withContext Result(false, planned.message, step)
                 is Planner.PlanResult.Ok -> planned.plan

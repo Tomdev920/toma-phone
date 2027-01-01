@@ -40,6 +40,15 @@ object AppIndex {
     }
 
     /** القايمة كاملة، سطر لكل تطبيق: اسم — باكدج. ١٠٠ تطبيق عادي في طلب واحد. */
+    /** اسم التطبيق اللي قدامنا بالعربي/الإنجليزي — عشان الموديل مايخمّنش. */
+    fun labelOf(pm: PackageManager, pkg: String): String {
+        if (pkg.isBlank()) return ""
+        return runCatching {
+            val info = pm.getApplicationInfo(pkg, 0)
+            pm.getApplicationLabel(info).toString()
+        }.getOrDefault(pkg)
+    }
+
     fun renderCompact(apps: List<App>): String {
         if (apps.isEmpty()) return "(مفيش تطبيقات ظاهرة)"
         return apps.joinToString("\n") { "${it.label} — ${it.pkg}" }
