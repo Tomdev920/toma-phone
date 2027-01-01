@@ -74,7 +74,7 @@ object LiveSession {
     @Volatile private var firstActionAt = 0L
     @Volatile private var openAt = 0L
     /** مش بنبعت صوت غير بعد setupComplete */
-    @Volatile private var ready = false
+    @Volatile var ready = false
     @Volatile private var firstFrameLogged = false
     @Volatile private var setupSent = false
     @Volatile private var micChunks = 0L
@@ -95,6 +95,8 @@ object LiveSession {
     @Volatile private var windowMax = 0
     @Volatile private var micStartedAt = 0L
     @Volatile private var micIdleLoggedAt = 0L
+    @Volatile private var speechEndedAt = 0L
+    @Volatile var useRealtimeConfig = true
     @Volatile private var switchedToMic = false
     @Volatile private var toolBusy = false
     @Volatile private var lastFrameHash = 0
@@ -171,6 +173,7 @@ object LiveSession {
         framesSent = 0L
         framesSkipped = 0L
         reconnecting = false
+        speechEndedAt = 0L
         forceFrame = false
         lastSkipReason = ""
         encodedFor = 0
@@ -656,7 +659,7 @@ object LiveSession {
     }
 
     /** بيرجّع كل حالة الجلسة لأولها ويفتح سوكيت جديد. */
-    private fun reopen(ctx: Context): String? {
+    fun reopen(ctx: Context): String? {
         val key = Prefs.geminiKey(ctx)
         if (key.isEmpty()) return "مفيش مفتاح"
         val model = candidates.getOrNull(candIndex) ?: return "مفيش موديل"
@@ -686,6 +689,7 @@ object LiveSession {
         encodedFor = 0
         encodedJpeg = null
         reconnecting = false
+        speechEndedAt = 0L
         forceFrame = false
         lastSkipReason = ""
         heardText = ""
@@ -694,6 +698,7 @@ object LiveSession {
         fieldSwitched = false
         audioField = true
         openAt = 0L
+        speechEndedAt = 0L
         val old = ws
         ws = null
         runCatching { old?.cancel() }
@@ -911,6 +916,8 @@ object LiveSession {
             val gc = JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("speechConfig", speech)
+                // MINIMAL: مفيش تفكير قبل التنفيذ — الرد يبقى أسرع
+                .put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
             val setup = JSONObject().put(
                 "setup",
                 JSONObject()
@@ -922,6 +929,22 @@ object LiveSession {
                             .put("parts", JSONArray().put(JSONObject().put("text", LiveSession.SYSTEM)))
                             .put("role", "user")
                     )
+                    .apply {
+                        if (LiveSession.useRealtimeConfig) {
+                            put(
+                                "realtimeInputConfig",
+                                JSONObject()
+                                    .put(
+                                        "automaticActivityDetection",
+                                        JSONObject()
+                                            .put("disabled", false)
+                                            .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                                            .put("silenceDurationMs", 800)
+                                    )
+                                    .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
+                            )
+                        }
+                    }
                     .put("inputAudioTranscription", JSONObject())
                     .put("outputAudioTranscription", JSONObject())
                     .put("contextWindowCompression", JSONObject().put("sliding_window", JSONObject()))
@@ -933,6 +956,8 @@ object LiveSession {
                                 JSONArray().put(
                                     JSONObject()
                                         .put("name", "run")
+                                        // BLOCKING: الأداة تخلّص قبل ما يكمّل كلامه
+                                        .put("behavior", "BLOCKING")
                                         .put("description", "تنفيذ سطور أوامر على شاشة الموبايل. سطر واحد لكل خطوة.")
                                         .put(
                                             "parameters",
@@ -957,6 +982,17 @@ object LiveSession {
             TomaLog.line("LIVE", "setup-json", frame.take(400))
             val sent = webSocket.send(frame)
             LiveSession.setupSent = sent
+            // لو setupComplete ما جاش والـrealtimeInputConfig موجود، بنعيد من غيره
+            if (sent && LiveSession.useRealtimeConfig) {
+                LiveSession.scope.launch {
+                    kotlinx.coroutines.delay(4000)
+                    if (LiveSession.active.get() && !LiveSession.ready) {
+                        LiveSession.useRealtimeConfig = false
+                        TomaLog.line("LIVE", "setup-fallback", "no-realtimeInputConfig | مفيش setupComplete")
+                        LiveSession.appCtx?.let { LiveSession.reopen(it) }
+                    }
+                }
+            }
             TomaLog.line("LIVE", "setup", "sent=$sent | bytes=${frame.length} | keys=${setup.keys().asSequence().toList()}")
         }
 
@@ -977,6 +1013,13 @@ object LiveSession {
             o.optJSONObject("error")?.let { e ->
                 val msg = e.optString("message")
                 TomaLog.line("LIVE", "server-error", "${e.optInt("code")} | ${msg.take(200)}")
+                if (LiveSession.useRealtimeConfig &&
+                    (msg.contains("realtimeInputConfig", true) || msg.contains("activity", true))
+                ) {
+                    LiveSession.useRealtimeConfig = false
+                    TomaLog.line("LIVE", "setup-fallback", "no-realtimeInputConfig | رفض: ${msg.take(80)}")
+                    LiveSession.appCtx?.let { LiveSession.reopen(it) }
+                }
                 if (audioField && (msg.contains("mediaChunks", true) || msg.contains("realtimeInput", true))) {
                     audioField = false
                     TomaLog.line("LIVE", "field-switch", "السيرفر رفض audio — برجع لـmediaChunks")
@@ -1014,6 +1057,12 @@ object LiveSession {
             if (sc != null && !scKeysLogged) {
                 scKeysLogged = true
                 TomaLog.line("LIVE", "sc-keys", sc.keys().asSequence().toList().toString())
+            }
+            sc?.optJSONObject("inputTranscription")?.let { tr ->
+                if (tr.optBoolean("finished", false) && speechEndedAt == 0L) {
+                    speechEndedAt = SystemClock.elapsedRealtime()
+                    TomaLog.line("LIVE", "speech-end", "${speechEndedAt - startedAt}ms")
+                }
             }
             sc?.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
                 heardText = (heardText + it)
@@ -1063,7 +1112,15 @@ object LiveSession {
                 val id = c.optString("id")
                 val lines = c.optJSONObject("args")?.optString("lines").orEmpty()
                 TomaLog.line("LIVE", "tool", "id=$id | ${lines.take(80)}")
-                if (LiveSession.firstActionAt == 0L) LiveSession.firstActionAt = SystemClock.elapsedRealtime() - LiveSession.openAt
+                if (LiveSession.firstActionAt == 0L) {
+                    LiveSession.firstActionAt = SystemClock.elapsedRealtime() - LiveSession.openAt
+                    val se = LiveSession.speechEndedAt
+                    val gap = if (se > 0L) SystemClock.elapsedRealtime() - se else -1L
+                    TomaLog.line(
+                        "LIVE", "gap",
+                        "آخر كلامه → أول أداة | ${if (gap >= 0) "${gap}ms" else "مفيش speech-end"}"
+                    )
+                }
                 VoiceRunner.setPhase("act")
                 LiveSession.toolBusy = true
                 val ctx = LiveSession.appCtx
@@ -1140,6 +1197,8 @@ object LiveSession {
         notify <عنوان> | <نص> | media <play|pause|next|prev> | done | fail <السبب>
         الأرقام لازم تكون من قايمة الشاشة اللي بترجعلك في نتيجة الأداة.
         متقولش إنك عملت حاجة قبل ما الأداة ترجّع إنها اتعملت.
+        متشرحش قبل التنفيذ: نادي run على طول.
+        بعد التنفيذ قول جملة واحدة قصيرة بس.
         لو كلامه جزء ناقص مش فيه فعل واضح، واللي قبله كان ملتبس، اسأله سؤال قصير للتوضيح بدل ما تخمّن.
     """.trimIndent()
 }
