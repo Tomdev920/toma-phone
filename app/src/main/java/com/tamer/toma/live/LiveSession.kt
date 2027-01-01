@@ -489,50 +489,10 @@ object LiveSession {
         else TomaLog.line("AEC", "off", "echo-risk | ns=$nsOn")
         mic = opened
         micStartedAt = SystemClock.elapsedRealtime()
-        // AEC و NS بيتبنوا على وضع المكالمة بس؛ مع MIC الخام بنسكت الفريمات وقت الكلام بدلهم
-        val fxOn = micSource != MediaRecorder.AudioSource.MIC
-        val aecOn = runCatching {
-            if (fxOn && android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
-                aec = android.media.audiofx.AcousticEchoCanceler.create(opened.audioSessionId)?.also { it.enabled = true }
-                aec?.enabled == true
-            } else false
-        }.getOrDefault(false)
-        val nsOn = runCatching {
-            if (fxOn && android.media.audiofx.NoiseSuppressor.isAvailable()) {
-                ns = android.media.audiofx.NoiseSuppressor.create(opened.audioSessionId)?.also { it.enabled = true }
-                ns?.enabled == true
-            } else false
-        }.getOrDefault(false)
-        // فحص المستوى: مرة واحدة في عمر العملية، وبيتسجل بس.
-        // السكوت مش دليل على مايك بايظ — اللي مش بيتكلم بيبان زي المايك الميت بالظبط.
-        // وممنوع نغيّر المصدر تلقائيًا: VOICE_COMMUNICATION مع AEC وNS هو اللي بيمنع
-        // إننا نسمع صوتنا، والتنازل عنه بيرجّع الصدى.
-        runCatching {
-            if (probed) return@runCatching
-            probed = true
-            val probe = ByteArray(FRAME_BYTES * 3)
-            val read = opened.read(probe, 0, probe.size)
-            var p0 = 0
-            var i = 0
-            while (i + 1 < read) {
-                val v = ((probe[i].toInt() and 0xFF) or (probe[i + 1].toInt() shl 8)).toShort().toInt()
-                val a = if (v < 0) -v else v
-                if (a > p0) p0 = a
-                i += 2
-            }
-            TomaLog.line("MIC", "level", "peak=$p0 | source=$micSource")
-            if (p0 < 50) {
-                TomaLog.line("MIC", "silent", "peak=$p0 | source=$micSource | المصدر زي ما هو")
-            }
-        }
-        TomaLog.line(
-            "MIC", "open",
-            "source=$micSource | state=${opened.state} | recording=${runCatching { opened.recordingState }.getOrDefault(-1)}"
-        )
         TomaLog.line(
             "LIVE", "mic-start",
             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
-                "aec=$aecOn | ns=$nsOn | fx=${if (fxOn) "call" else "off(MIC)"} | gain=x${fmtGain()}"
+                "aec=$aecOn | ns=$nsOn | gain=x${fmtGain()}"
         )
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
@@ -1290,7 +1250,7 @@ object LiveSession {
                 } else if (!turnArmed) {
                     TomaLog.line(
                         "LIVE", "arm-skip",
-                        "energy=$energySeen | speaking=$speaking | tail=$tail | mic=${mic != null}"
+                        "energy=$energySeen | speaking=$speaking | mic=${mic != null}"
                     )
                 }
                 if (pendingVerb.isNotEmpty() && !speaking && LiveSession.isStrictConfirm(it)) {
