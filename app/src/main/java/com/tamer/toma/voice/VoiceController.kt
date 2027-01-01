@@ -20,6 +20,14 @@ object VoiceController {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var arabicTts = false
+    @Volatile private var speaking = false
+
+    fun isSpeaking(): Boolean = speaking
+
+    fun stopSpeaking() {
+        speaking = false
+        runCatching { tts?.stop() }
+    }
 
     fun speechAvailable(ctx: Context): Boolean =
         runCatching { SpeechRecognizer.isRecognitionAvailable(ctx) }.getOrDefault(false)
@@ -67,7 +75,8 @@ object VoiceController {
         ctx: Context,
         onPartial: (String) -> Unit,
         onFinal: (String) -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        onSpeechStart: (() -> Unit)? = null
     ) {
         val app = ctx.applicationContext
         ensureInit(app)
@@ -88,7 +97,9 @@ object VoiceController {
                 TomaLog.line("VOICE", "ready", "بسمع")
             }
 
-            override fun onBeginningOfSpeech() = Unit
+            override fun onBeginningOfSpeech() = safe("speech-start") {
+                onSpeechStart?.invoke()
+            }
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
@@ -123,6 +134,8 @@ object VoiceController {
 
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
+        // جلسة قديمة مفتوحة بتخلي الجديدة تفشل بـRECOGNIZER_BUSY
+        runCatching { r.cancel() }
         runCatching { r.startListening(intent) }.onFailure {
             TomaLog.line("VOICE", "stt-start-fail", it.message ?: "")
             onError("مقدرتش أبدأ السماع: ${it.message ?: ""}")
@@ -134,12 +147,39 @@ object VoiceController {
         runCatching { recognizer?.cancel() }
     }
 
-    fun speak(text: String) {
-        if (!ttsReady || text.isBlank()) return
-        runCatching { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "toma") }
+    fun speak(text: String, onDone: (() -> Unit)? = null) {
+        if (!ttsReady || text.isBlank()) {
+            onDone?.invoke()
+            return
+        }
+        runCatching {
+            tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    speaking = true
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    speaking = false
+                    onDone?.invoke()
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    speaking = false
+                    onDone?.invoke()
+                }
+            })
+            speaking = true
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "toma-${System.currentTimeMillis()}")
+        }.onFailure {
+            speaking = false
+            TomaLog.line("VOICE", "speak-failed", (it.message ?: "").take(80))
+            onDone?.invoke()
+        }
     }
 
     fun shutdown() {
+        speaking = false
         runCatching { recognizer?.destroy() }
         recognizer = null
         runCatching { tts?.shutdown() }

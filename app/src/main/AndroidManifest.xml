@@ -60,6 +60,11 @@
         </activity>
 
         <service
+            android:name=".voice.TomaVoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
             android:name=".access.TomaAccessibilityService"
             android:exported="true"
             android:label="@string/accessibility_label"

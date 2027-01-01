@@ -67,8 +67,22 @@ object VoiceRunner {
         state.value = state.value.copy(listening = false)
     }
 
+    fun setListening(v: Boolean) {
+        state.value = state.value.copy(listening = v)
+    }
+
+    fun setHeard(t: String) {
+        state.value = state.value.copy(heard = t)
+    }
+
+    /** رد قصير من غير أمر (زي «تمام»). */
+    fun sayNow(ctx: Context, text: String) {
+        state.value = state.value.copy(lastSay = text)
+        VoiceController.speak(text)
+    }
+
     /** نفس المسار للكتابة: بيبدأ أمر جديد ويلغي القديم. */
-    fun run(ctx: Context, text: String) {
+    fun run(ctx: Context, text: String, onDone: (() -> Unit)? = null) {
         if (text.isBlank()) return
         seq += 1
         val mySeq = seq
@@ -84,7 +98,7 @@ object VoiceRunner {
             state.value = state.value.copy(busy = false, lastSay = res.say)
             CommandLog.add(ctx, text, res.say, res.ok)
             RecentCommands.add(ctx, text, res.say, res.ok)
-            VoiceController.speak(res.say)
+            VoiceController.speak(res.say, onDone)
         }
     }
 

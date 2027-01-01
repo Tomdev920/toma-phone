@@ -25,6 +25,9 @@ object Prefs {
     fun hasKey(ctx: Context): Boolean = geminiKey(ctx).isNotEmpty()
 
     fun model(ctx: Context): String = DEFAULT_MODEL
+    fun continuous(ctx: Context): Boolean = p(ctx).getBoolean("continuous", false)
+    fun setContinuous(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("continuous", on).apply()
+
     fun bubbleOn(ctx: Context): Boolean = p(ctx).getBoolean("bubble", true)
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
 

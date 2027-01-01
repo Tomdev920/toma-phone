@@ -126,6 +126,10 @@ object AgentLoop {
 
             // طريق مباشر: بيتنفّذ من غير شاشة وبيرجّع نتيجته على طول
             if (DirectActions.isDirect(plan.action)) {
+                if (!currentCoroutineContext().isActive) {
+                    TomaLog.line("CMD", "cancelled", "الأمر اتلغى قبل «${plan.action}»")
+                    return@withContext Result(false, "اتلغى", step)
+                }
                 val res = DirectActions.run(appCtx, plan)
                 return@withContext Result(res.ok, res.say, step)
             }

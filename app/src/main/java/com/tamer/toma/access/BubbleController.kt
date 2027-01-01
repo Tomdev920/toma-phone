@@ -116,11 +116,12 @@ object BubbleController {
                     } else {
                         val held = System.currentTimeMillis() - downAt
                         if (held > 600) {
+                            com.tamer.toma.voice.VoiceLoop.stop("الفقاعة اتشالت")
                             Prefs.setBubble(ctx, false)
                             hide(service)
                             TomaLog.line("BUBBLE", "hidden", "دوسة طويلة")
                         } else {
-                            VoiceRunner.toggleListening(ctx)
+                            com.tamer.toma.voice.VoiceLoop.toggle(ctx)
                         }
                     }
                     true

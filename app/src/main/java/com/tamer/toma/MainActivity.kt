@@ -97,7 +97,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        VoiceController.shutdown()
+        // singleTask: الرجوع من الإعدادات بيدمّر الشاشة — مش بنقفل المايك غير لو التطبيق بيتقفل فعلًا
+        if (isFinishing) {
+            com.tamer.toma.voice.VoiceLoop.stop("التطبيق اتقفل")
+            VoiceController.shutdown()
+        }
         super.onDestroy()
     }
 
@@ -134,7 +138,7 @@ private fun HomeScreen() {
     val micPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) VoiceRunner.toggleListening(ctx)
+        if (granted) com.tamer.toma.voice.VoiceLoop.toggle(ctx)
         else lastResult = "لازم إذن المايك عشان تكلّمني"
     }
 
@@ -146,7 +150,7 @@ private fun HomeScreen() {
             micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
             return
         }
-        VoiceRunner.toggleListening(ctx)
+        com.tamer.toma.voice.VoiceLoop.toggle(ctx)
     }
 
     // نتيجة الأمر بتتحدّث من المسار الواحد
@@ -255,7 +259,10 @@ private fun HomeScreen() {
                     contentColor = Color.White
                 )
             ) {
-                Text(if (listening) "بسمع... دوس توقف" else "اتكلم", fontWeight = FontWeight.Bold)
+                Text(
+                    if (listening) "بسمع... دوس توقف" else "اتكلم — وبعدها يفضل سامع",
+                    fontWeight = FontWeight.Bold
+                )
             }
             if (heard.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
