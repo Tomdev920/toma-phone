@@ -224,6 +224,12 @@ private fun HomeScreen() {
                 color = if (keySet) Good else Bad,
                 fontSize = 12.sp
             )
+            val modelName = Planner.modelLabel.value
+            Text(
+                if (modelName.isBlank()) "الموديل: بيتحدد أول أمر" else "الموديل: $modelName",
+                color = Soft,
+                fontSize = 12.sp
+            )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = {

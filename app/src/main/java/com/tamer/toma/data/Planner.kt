@@ -23,6 +23,12 @@ object Planner {
     )
 
     /** نجاح أو فشل بسبب مكتوب — مفيش صندوق أسود. */
+    /** موديل زي ما جوجل بترجّعه: id للنداء، واسم ودود للعرض. */
+    data class Model(val id: String, val display: String)
+
+    /** آخر موديل رد فعلًا — بتتعرض في الشاشة. */
+    val modelLabel = androidx.compose.runtime.mutableStateOf("")
+
     sealed class PlanResult {
         data class Ok(val plan: Plan) : PlanResult()
         data class Err(val message: String) : PlanResult()
@@ -118,7 +124,7 @@ object Planner {
 
         TomaLog.block("REQ", "prompt | chars=${prompt.length}", prompt, maxLines = 25)
 
-        val models = candidateModels(ctx, key)
+        val models = candidateModels(key)
         if (models.isEmpty()) return PlanResult.Err("مفيش موديل متاح للمفتاح ده — دوس «افحص المفتاح»")
 
         var lastMessage = ""
@@ -129,27 +135,28 @@ object Planner {
                 val outcome = callOnce(model, body, key)
                 when (outcome) {
                     is Outcome.Ok -> {
-                        lastGoodModel = model
-                        TomaLog.line("PLAN", "ok", "model=$model | attempt=$attempt")
+                        lastGoodModel = model.id
+                        modelLabel.value = model.display
+                        TomaLog.line("PLAN", "ok", "model=${model.id} | name=${model.display} | attempt=$attempt")
                         return PlanResult.Ok(outcome.plan)
                     }
                     is Outcome.Retry -> {
                         lastMessage = outcome.message
-                        TomaLog.line("PLAN", "retry", "model=$model | ${outcome.code} | attempt=$attempt | ${outcome.message.take(80)}")
+                        TomaLog.line("PLAN", "retry", "model=${model.id} | ${outcome.code} | attempt=$attempt | ${outcome.message.take(80)}")
                         if (attempt < MAX_ATTEMPTS) {
                             runCatching { Thread.sleep(BACKOFF_MS * attempt) }
                         }
                     }
                     is Outcome.Fatal -> {
                         // 400/401/403: مفيش فايدة من موديل تاني ولا محاولة تانية
-                        TomaLog.line("PLAN", "fatal", "model=$model | ${outcome.code} | ${outcome.message.take(100)}")
+                        TomaLog.line("PLAN", "fatal", "model=${model.id} | ${outcome.code} | ${outcome.message.take(100)}")
                         return PlanResult.Err(outcome.message)
                     }
                 }
             }
-            TomaLog.line("PLAN", "model-skip", "model=$model مش متاح دلوقتي — بجرّب اللي بعده")
+            TomaLog.line("PLAN", "model-skip", "model=${model.id} مش متاح دلوقتي — بجرّب اللي بعده")
         }
-        TomaLog.line("PLAN", "all-busy", models.joinToString(","))
+        TomaLog.line("PLAN", "all-busy", models.joinToString(",") { it.id })
         return PlanResult.Err(
             "الموديل مشغول دلوقتي (كل المحاولات رجعت مشغولة). جرّب تاني بعد لحظة." +
                 if (lastMessage.isNotBlank()) "\nآخر رد: ${lastMessage.take(120)}" else ""
@@ -167,8 +174,8 @@ object Planner {
         data class Fatal(val code: Int, val message: String) : Outcome()
     }
 
-    private fun callOnce(model: String, body: JSONObject, key: String): Outcome {
-        val url = "$BASE/models/$model:generateContent?key=$key"
+    private fun callOnce(model: Model, body: JSONObject, key: String): Outcome {
+        val url = "$BASE/models/${model.id}:generateContent?key=$key"
         val req = Request.Builder()
             .url(url)
             .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -176,7 +183,7 @@ object Planner {
         return try {
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                TomaLog.block("RESP", "http=${resp.code} | model=$model", raw, maxLines = 12)
+                TomaLog.block("RESP", "http=${resp.code} | model=${model.id}", raw, maxLines = 12)
                 if (!resp.isSuccessful) {
                     val detail = apiError(raw, resp.code)
                     return when (resp.code) {
@@ -204,65 +211,51 @@ object Planner {
             }
         } catch (e: Exception) {
             val why = "${e.javaClass.simpleName}: ${e.message ?: ""}".take(140)
-            TomaLog.line("PLAN", "error", "$model | $why")
+            TomaLog.line("PLAN", "error", "${model.id} | $why")
             // مشكلة شبكة: تستاهل محاولة تانية بنفس الموديل
             Outcome.Retry(0, "مشكلة اتصال — $why")
         }
     }
 
-    /** قايمة الموديلات اللي هنجربها بالترتيب: المفضل، وبعده flash من اللي المفتاح شايفه. */
-    private fun candidateModels(ctx: Context, key: String): List<String> {
-        val preferred = resolveModel(ctx, key)
-        val available = listModels(key)
-        val ordered = LinkedHashSet<String>()
-        if (preferred.isNotBlank()) ordered.add(preferred)
-        available.filter { it.contains("flash") && !it.contains("thinking") && !it.contains("image") }
-            .forEach { ordered.add(it) }
-        if (ordered.isEmpty()) available.take(2).forEach { ordered.add(it) }
-        return ordered.take(3).toList()
+    /**
+     * ترتيب التفضيل، متفلتر على اللي المفتاح شايفه فعلًا:
+     * Helium → Hydrogen → 3.8 Flash → 3.5 Flash Lite → أي flash.
+     * دالة واحدة صغيرة عشان إضافة مزوّدين تانيين بعدين تبقى سهلة.
+     */
+    private fun candidateModels(key: String): List<Model> {
+        val models = listModels(key)
+        if (models.isEmpty()) return emptyList()
+        val ordered = LinkedHashSet<Model>()
+        fun addMatching(needle: String) {
+            models.filter {
+                it.id.contains(needle, true) || it.display.contains(needle, true)
+            }.forEach { ordered.add(it) }
+        }
+        addMatching("helium")
+        addMatching("hydrogen")
+        addMatching("3.8")
+        addMatching("3.5-flash-lite")
+        models.filter {
+            it.id.contains("flash", true) || it.display.contains("flash", true)
+        }.forEach { ordered.add(it) }
+        if (ordered.isEmpty()) models.take(2).forEach { ordered.add(it) }
+        return ordered.take(4).toList()
     }
-
-    /** نص الخطأ من رد جوجل: الكود والحالة والرسالة. */
-    private fun apiError(raw: String, httpCode: Int): String {
-        val o = runCatching { JSONObject(raw) }.getOrNull()
-        val err = o?.optJSONObject("error")
-        val status = err?.optString("status").orEmpty()
-        val msg = err?.optString("message").orEmpty().ifEmpty { raw }
-        val joined = listOf(status, msg).filter { it.isNotBlank() }.joinToString(" — ")
-        return joined.replace("\n", " ").take(180).ifBlank { "HTTP $httpCode" }
-    }
-
-    @Volatile private var cachedModel: String = ""
-    @Volatile private var modelCheckedAt = 0L
 
     /**
      * بيتأكد إن اسم الموديل موجود فعلًا للمفتاح ده، ولو مش موجود ياخد أول موديل
      * flash متاح. النتيجة بتتكاش ١٠ دقايق.
      */
-    fun resolveModel(ctx: Context, key: String): String {
-        val now = System.currentTimeMillis()
-        if (cachedModel.isNotEmpty() && now - modelCheckedAt < 10 * 60_000L) return cachedModel
-        val preferred = Prefs.model(ctx)
-        val models = listModels(key)
-        val chosen = when {
-            models.isEmpty() -> preferred
-            models.any { it == preferred } -> preferred
-            else -> models.firstOrNull { it.contains("flash") && !it.contains("thinking") }
-                ?: models.first()
-        }
-        if (models.isNotEmpty() && chosen != preferred) {
-            TomaLog.line("PLAN", "model-switch", "$preferred مش متاح — بستخدم $chosen")
-        }
-        cachedModel = chosen
-        modelCheckedAt = now
-        return chosen
+    fun resolveModel(ctx: Context, key: String): Model {
+        val ordered = candidateModels(key)
+        return ordered.firstOrNull() ?: Model(Prefs.model(ctx), Prefs.model(ctx))
     }
 
-    @Volatile private var cachedModels: List<String> = emptyList()
+    @Volatile private var cachedModels: List<Model> = emptyList()
     @Volatile private var modelsAt = 0L
 
     /** أسماء الموديلات المتاحة للمفتاح ده (من غير بادئة models/). متكاشة ١٠ دقايق. */
-    fun listModels(key: String): List<String> {
+    fun listModels(key: String): List<Model> {
         if (key.isEmpty()) return emptyList()
         val now = System.currentTimeMillis()
         if (cachedModels.isNotEmpty() && now - modelsAt < 10 * 60_000L) return cachedModels
@@ -276,14 +269,16 @@ object Planner {
                     return emptyList()
                 }
                 val arr = JSONObject(raw).optJSONArray("models") ?: return emptyList()
-                val out = ArrayList<String>()
+                val out = ArrayList<Model>()
                 for (i in 0 until arr.length()) {
                     val m = arr.optJSONObject(i) ?: continue
                     val methods = m.optJSONArray("supportedGenerationMethods")
                     val canGenerate = methods == null || (0 until methods.length())
                         .any { methods.optString(it).equals("generateContent", true) }
                     if (!canGenerate) continue
-                    out.add(m.optString("name").removePrefix("models/"))
+                    val id = m.optString("name").removePrefix("models/")
+                    val display = m.optString("displayName").ifBlank { id }
+                    out.add(Model(id, display))
                 }
                 TomaLog.line("PLAN", "models", "count=${out.size}")
                 cachedModels = out
@@ -302,14 +297,14 @@ object Planner {
         if (key.isEmpty()) return "مفيش مفتاح محفوظ — اكتبه واضغط «حفظ المفتاح»"
         val models = listModels(key)
         if (models.isEmpty()) return "المفتاح مرفوض أو الشبكة واقعة — شوف سطر PLAN في اللوج"
+        val ordered = candidateModels(key)
         val preferred = Prefs.model(ctx)
-        val has = models.any { it == preferred }
-        val flash = models.filter { it.contains("flash") }.take(4)
+        val has = models.any { it.id == preferred }
+        val flash = ordered.take(4).map { it.display }
         return buildString {
             append("المفتاح شغال ✓ — ${models.size} موديل متاح.")
-            if (has) append("\n$preferred موجود.")
-            else append("\n$preferred مش موجود — هنستخدم ${resolveModel(ctx, key)}.")
-            if (flash.isNotEmpty()) append("\nflash: ${flash.joinToString(", ")}")
+            append("\nالترتيب: ${flash.joinToString(" → ")}")
+            if (!has) append("\n$preferred نفسه مش موجود، بس فيه بدائل فوق.")
         }
     }
 }
