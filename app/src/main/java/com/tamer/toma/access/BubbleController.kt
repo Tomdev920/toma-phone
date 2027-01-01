@@ -52,6 +52,8 @@ object BubbleController {
     private var owner: OverlayOwner? = null
     private var lastTapAt = 0L
     private var permSticky = false
+    private var noticeText = ""
+    private var noticeUntil = 0L
 
     /** ComposeView جوه overlay محتاج LifecycleOwner وSavedStateRegistry بنفسه. */
     private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
@@ -346,6 +348,18 @@ object BubbleController {
         }
     }
 
+    /** رسالة قصيرة في الشريط بتفضل 8 ثواني. */
+    fun showNotice(ctx: Context, text: String) {
+        main.post {
+            val p = panel ?: return@post
+            p.text = text
+            p.visibility = View.VISIBLE
+            noticeText = text
+            noticeUntil = System.currentTimeMillis() + 8000
+            panelShownAt = System.currentTimeMillis()
+        }
+    }
+
     fun clearMicPermission() {
         main.post {
             if (!permSticky) return@post
@@ -377,6 +391,12 @@ object BubbleController {
     private fun updatePanel(ctx: Context) {
         val p = panel ?: return
         if (permSticky) return
+        if (noticeText.isNotEmpty() && System.currentTimeMillis() < noticeUntil) {
+            p.text = noticeText
+            p.visibility = View.VISIBLE
+            return
+        }
+        noticeText = ""
         val st = VoiceRunner.state.value
         val bubbleParams = params ?: return
         val plp = panelParams ?: return

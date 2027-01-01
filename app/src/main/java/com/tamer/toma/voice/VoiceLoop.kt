@@ -71,6 +71,17 @@ object VoiceLoop {
         listen()
     }
 
+    /** Live وقع: بنرجع للوضع العادي بدل ما نفضل على جلسة ميتة. */
+    fun fallbackToNormal(reason: String) {
+        val app = ctx ?: return
+        TomaLog.line("LOOP", "fallback", reason.take(60))
+        Prefs.setLive(app, false)
+        com.tamer.toma.live.LiveSession.stop(reason)
+        if (!active) return
+        VoiceRunner.setListening(true)
+        listen()
+    }
+
     fun stop(reason: String) {
         if (!active) return
         active = false

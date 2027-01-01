@@ -94,6 +94,7 @@ object LiveSession {
     @Volatile private var muteLogged = false
     @Volatile private var windowMax = 0
     @Volatile private var micStartedAt = 0L
+    @Volatile private var micIdleLoggedAt = 0L
     @Volatile private var switchedToMic = false
     @Volatile private var toolBusy = false
     @Volatile private var lastFrameHash = 0
@@ -102,6 +103,7 @@ object LiveSession {
     @Volatile private var framesSkipped = 0L
     @Volatile private var sendTextNext = true
     private var screenJob: Job? = null
+    @Volatile private var reconnecting = false
     @Volatile private var forceFrame = false
     @Volatile private var lastSkipReason = ""
     @Volatile private var encodedFor = 0
@@ -168,6 +170,7 @@ object LiveSession {
         lastFrameAt = 0L
         framesSent = 0L
         framesSkipped = 0L
+        reconnecting = false
         forceFrame = false
         lastSkipReason = ""
         encodedFor = 0
@@ -361,7 +364,12 @@ object LiveSession {
             val buf = ByteArray(3200) // ~100ms
             while (isActive && active.get()) {
                 if (!ready) {
-                    // لسه مستنيين setupComplete — مش بنبعت حاجة قبلها
+                    // لسه مستنيين setupComplete — مش بنبعت حاجة قبلها ومش بنعدّ
+                    val t = SystemClock.elapsedRealtime()
+                    if (t - micIdleLoggedAt > 5000) {
+                        micIdleLoggedAt = t
+                        TomaLog.line("LIVE", "mic", "idle | no session")
+                    }
                     delay(60)
                     continue
                 }
@@ -643,6 +651,98 @@ object LiveSession {
                         "n=$framesSent | bytes=${frame.size} | skipped=$framesSkipped | pkg=$pkg"
                     )
                 }
+            }
+        }
+    }
+
+    /** بيرجّع كل حالة الجلسة لأولها ويفتح سوكيت جديد. */
+    private fun reopen(ctx: Context): String? {
+        val key = Prefs.geminiKey(ctx)
+        if (key.isEmpty()) return "مفيش مفتاح"
+        val model = candidates.getOrNull(candIndex) ?: return "مفيش موديل"
+        ready = false
+        setupSent = false
+        firstFrameLogged = false
+        scKeysLogged = false
+        serverContentSeen = 0L
+        frames = 0L
+        sentChunks = 0L
+        sentBytes = 0L
+        sendFirstLogged = false
+        sendLoggedAt = 0L
+        micChunks = 0L
+        micBytes = 0L
+        micPeak = 0
+        playBytes = 0L
+        playLoggedAt = 0L
+        speaking = false
+        playbackEndsAt = 0L
+        micMuted = 0L
+        muteSince = 0L
+        muteLogged = false
+        framesSkipped = 0L
+        framesSent = 0L
+        lastFrameHash = 0
+        encodedFor = 0
+        encodedJpeg = null
+        reconnecting = false
+        forceFrame = false
+        lastSkipReason = ""
+        heardText = ""
+        saidText = ""
+        noReplyLogged = false
+        fieldSwitched = false
+        audioField = true
+        openAt = 0L
+        val old = ws
+        ws = null
+        runCatching { old?.cancel() }
+        val req = Request.Builder().url("$WS_BASE?key=$key").build()
+        ws = http.newWebSocket(req, Listener(model))
+        TomaLog.line("LIVE", "reopen", "model=$model")
+        return null
+    }
+
+    /**
+     * إعادة الاتصال: السوكيت القديم بيتقفل بالكامل، الحالة بتترجع لأولها،
+     * وبنجرب 1s ثم 2s ثم 4s. تلات مرات فشل = رجوع للوضع العادي ورسالة في الفقاعة.
+     */
+    fun reconnectNow(reason: String) {
+        if (reconnecting || !active.get()) return
+        reconnecting = true
+        scope.launch {
+            var attempt = 0
+            while (attempt < 3 && active.get()) {
+                attempt += 1
+                val wait = minOf(15_000L, 1000L shl (attempt - 1))
+                TomaLog.line("LIVE", "reconnect", "attempt=$attempt | wait=${wait}ms | $reason")
+                delay(wait)
+                val ctx = appCtx ?: break
+                val err = reopen(ctx)
+                if (err == null) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    while (SystemClock.elapsedRealtime() - t0 < 8000 && active.get() && !ready) delay(100)
+                    if (ready) {
+                        TomaLog.line(
+                            "LIVE", "reconnected",
+                            "attempts=$attempt | ${SystemClock.elapsedRealtime() - t0}ms"
+                        )
+                        if (mic == null) startMic(ctx)
+                        reconnecting = false
+                        return@launch
+                    }
+                    TomaLog.line("LIVE", "reconnect-fail", "مفيش setupComplete في 8 ثواني")
+                } else {
+                    TomaLog.line("LIVE", "reconnect-fail", err)
+                }
+            }
+            reconnecting = false
+            if (active.get()) {
+                TomaLog.line("LIVE", "reconnect-giveup", "3 محاولات فشلت")
+                appCtx?.let {
+                    com.tamer.toma.access.BubbleController.showNotice(it, "الاتصال وقع — رجعت للوضع العادي")
+                }
+                com.tamer.toma.voice.VoiceLoop.fallbackToNormal("الاتصال وقع")
             }
         }
     }
@@ -994,21 +1094,8 @@ object LiveSession {
                 "${t.javaClass.simpleName}: ${(t.message ?: "").take(120)} | http=${response?.code} | " +
                     "url=$WS_BASE | model=models/${model}"
             )
-            val ctx = LiveSession.appCtx
-            // استئناف لو عندنا مقبض، وإلا جلسة جديدة، وإلا رجوع للوضع الحالي
-            if (LiveSession.resumeHandle.isNotEmpty()) {
-                TomaLog.line("LIVE", "resume-try", "handle=${LiveSession.resumeHandle.take(8)}…")
-                val again = ctx?.let { LiveSession.reconnect(it) }
-                if (again == null && ctx != null) {
-                    TomaLog.line("LIVE", "resume-refused", "بنبدأ جلسة جديدة")
-                    LiveSession.resumeHandle = ""
-                    ctx.let { LiveSession.start(it) }
-                }
-            } else {
-                TomaLog.line("LIVE", "fallback", "رجوع للوضع الحالي")
-                VoiceRunner.sayNow(ctx ?: return, "الجلسة اتقطعت — رجعت للوضع العادي")
-                LiveSession.stop("قطع الاتصال")
-            }
+            if (!LiveSession.active.get()) return
+            LiveSession.reconnectNow("${t.javaClass.simpleName}: ${(t.message ?: "").take(60)}")
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -1032,11 +1119,11 @@ object LiveSession {
                 return
             }
             TomaLog.line("LIVE", "model-giveup", "$model | $code | مفيش موديل تاني")
-            LiveSession.stop("الاتصال اتقفل")
+            LiveSession.reconnectNow("اتقفل $code")
         }
     }
 
-    private fun reconnect(ctx: Context): String? = start(ctx)
+
 
     private fun runBlockingLines(ctx: Context, lines: String): String =
         kotlinx.coroutines.runBlocking {
@@ -1053,5 +1140,6 @@ object LiveSession {
         notify <عنوان> | <نص> | media <play|pause|next|prev> | done | fail <السبب>
         الأرقام لازم تكون من قايمة الشاشة اللي بترجعلك في نتيجة الأداة.
         متقولش إنك عملت حاجة قبل ما الأداة ترجّع إنها اتعملت.
+        لو كلامه جزء ناقص مش فيه فعل واضح، واللي قبله كان ملتبس، اسأله سؤال قصير للتوضيح بدل ما تخمّن.
     """.trimIndent()
 }
