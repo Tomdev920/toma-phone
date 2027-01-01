@@ -126,6 +126,8 @@ private fun HomeScreen() {
 
     var command by remember { mutableStateOf("") }
     var lastResult by remember { mutableStateOf("") }
+    var selfTestBusy by remember { mutableStateOf(false) }
+    var selfTestFile by remember { mutableStateOf<java.io.File?>(null) }
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
