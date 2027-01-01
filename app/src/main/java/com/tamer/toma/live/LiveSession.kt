@@ -306,6 +306,10 @@ object LiveSession {
         runCatching { mic?.release() }
         runCatching { aec?.release() }
         runCatching { ns?.release() }
+        aec = null
+        ns = null
+        runCatching { aec?.release() }
+        runCatching { ns?.release() }
         runCatching { agc?.release() }
         aec = null
         ns = null
@@ -468,6 +472,21 @@ object LiveSession {
             stop("المايك مش متاح")
             return
         }
+        // الصدى بالهاردوير بس: AEC وNS على نفس الجلسة
+        val aecOn = runCatching {
+            if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                aec = android.media.audiofx.AcousticEchoCanceler.create(opened.audioSessionId)?.also { it.enabled = true }
+                aec?.enabled == true
+            } else false
+        }.getOrDefault(false)
+        val nsOn = runCatching {
+            if (android.media.audiofx.NoiseSuppressor.isAvailable()) {
+                ns = android.media.audiofx.NoiseSuppressor.create(opened.audioSessionId)?.also { it.enabled = true }
+                ns?.enabled == true
+            } else false
+        }.getOrDefault(false)
+        if (aecOn) TomaLog.line("AEC", "on", "ns=$nsOn")
+        else TomaLog.line("AEC", "off", "echo-risk | ns=$nsOn")
         mic = opened
         micStartedAt = SystemClock.elapsedRealtime()
         // AEC و NS بيتبنوا على وضع المكالمة بس؛ مع MIC الخام بنسكت الفريمات وقت الكلام بدلهم
@@ -532,8 +551,9 @@ object LiveSession {
                     continue
                 }
                 val n = runCatching { opened.read(buf, 0, buf.size) }.getOrDefault(-1)
-                // مكسوب في الفريم اللي فات: لو الرد شغال بنحسب القمة الأول وبعدين نقرر
-                if (n > 0 && (speaking || SystemClock.elapsedRealtime() < playbackEndsAt + 200)) {
+                // المايك مفتوح دايمًا: مفيش كتم وقت الرد ولا وقت التنفيذ.
+                // الصدى بيتعالج بالهاردوير (AEC)، والبarge-in هو الحاجة الوحيدة اللي بتوقف الصوت.
+                if (n > 0 && speaking) {
                     var p0 = 0
                     var k = 0
                     while (k + 1 < n) {
@@ -543,67 +563,15 @@ object LiveSession {
                         k += 2
                     }
                     if (p0 > BARGE_PEAK) {
-                        // قاطع الكلام: بنوقف الصوت فورًا ونرجّع الإرسال — من غير السيرفر
                         speaking = false
                         playbackEndsAt = 0L
                         flushOut()
-                        TomaLog.line("LIVE", "barge-in", "local | peak=$p0 | ${SystemClock.elapsedRealtime() - startedAt}ms")
-                        com.tamer.toma.voice.VoiceRunner.setPhase("listen")
-                    } else {
-                        micMuted += 1
-                        if (muteSince == 0L) muteSince = SystemClock.elapsedRealtime()
-                        val mutedMs = SystemClock.elapsedRealtime() - muteSince
-                        if (mutedMs > 3000 && !muteLogged) {
-                            muteLogged = true
-                            TomaLog.line(
-                                "LIVE", "mute",
-                                "الرد شغال | ms=$mutedMs | speaking=$speaking | playbackEndsAt=$playbackEndsAt"
-                            )
-                        }
-                        continue
-                    }
-                }
-                if (muteSince != 0L) {
-                    muteSince = 0L
-                    muteLogged = false
-                }
-                if (n <= 0) {
-                    if (zeroSince == 0L) zeroSince = SystemClock.elapsedRealtime()
-                    if (SystemClock.elapsedRealtime() - zeroSince > 3000 && !zeroReported) {
-                        zeroReported = true
-                        TomaLog.line("MIC", "zero", "٣ ثواني من غير أي بايت")
-                        appCtx?.let {
-                            com.tamer.toma.access.BubbleController.showNotice(it, "مش قادر أوصل للمايك")
-                        }
-                    }
-                    micBad += 1
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - micBadLoggedAt > 1000) {
-                        micBadLoggedAt = now
                         TomaLog.line(
-                            "LIVE", "mic-read",
-                            "n=$n | bad=$micBad | state=${runCatching { opened.recordingState }.getOrDefault(-1)} | " +
-                                "fgs=${com.tamer.toma.voice.TomaVoiceService.isRunning()}"
+                            "LIVE", "barge-in",
+                            "local | peak=$p0 | ${SystemClock.elapsedRealtime() - startedAt}ms"
                         )
+                        com.tamer.toma.voice.VoiceRunner.setPhase("listen")
                     }
-                    if (micBad > 20) {
-                        TomaLog.line("LIVE", "mic-reopen", "قراءات فاشلة كتير — بعيد فتح المايك")
-                        micBad = 0
-                        runCatching { opened.stop() }
-                        runCatching { opened.release() }
-                        mic = null
-                        val chain = listOf(
-                            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                            MediaRecorder.AudioSource.MIC,
-                            MediaRecorder.AudioSource.VOICE_RECOGNITION
-                        )
-                        micSource = chain[(chain.indexOf(micSource) + 1) % chain.size]
-                        TomaLog.line("LIVE", "mic-switch", "source=$micSource")
-                        startMic(ctx)
-                        return@launch
-                    }
-                    delay(50)
-                    continue
                 }
                 if (n > 0) {
                     micChunks += 1
@@ -1313,8 +1281,7 @@ object LiveSession {
                 }
             }
             sc?.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
-                val tail = SystemClock.elapsedRealtime() < playbackEndsAt + 200
-                val canArm = energySeen && !speaking && !tail && mic != null
+                val canArm = energySeen && mic != null
                 if (canArm) {
                     turnArmed = true
                     actionMode = false
