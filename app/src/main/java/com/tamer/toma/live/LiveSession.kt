@@ -45,7 +45,8 @@ object LiveSession {
     private const val MIC_RATE = 16_000
     private const val OUT_RATE = 24_000
     private const val FRAME_BYTES = 3200 // ~100ms @16k mono PCM16
-    private const val MAX_GAIN = 8.0
+    private const val MAX_GAIN = 4.0
+    private const val TARGET_PEAK = 7000
     private const val IDLE_CLOSE_MS = 60_000L
     private const val MAX_SESSION_MS = 10 * 60_000L
 
@@ -88,6 +89,8 @@ object LiveSession {
     @Volatile private var speaking = false
     @Volatile private var playbackEndsAt = 0L
     @Volatile private var micMuted = 0L
+    @Volatile private var windowMax = 0
+    @Volatile private var gainChangedAt = 0L
     @Volatile private var sentChunks = 0L
     @Volatile private var sentBytes = 0L
     @Volatile private var sendLoggedAt = 0L
@@ -138,6 +141,8 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         micMuted = 0L
+        windowMax = 0
+        gainChangedAt = 0L
         sentChunks = 0L
         sentBytes = 0L
         sendLoggedAt = 0L
@@ -255,6 +260,8 @@ object LiveSession {
         return ordered
     }
 
+    private fun fmtGain(): String = String.format(java.util.Locale.US, "%.1f", gain)
+
     // ---------- الصوت ----------
 
     fun startMic(ctx: Context) {
@@ -316,7 +323,7 @@ object LiveSession {
         TomaLog.line(
             "LIVE", "mic-start",
             "state=${runCatching { opened.recordingState }.getOrDefault(-1)} | buf=$bufSize | source=$micSource | " +
-                "aec=$aecOn | ns=$nsOn | fx=${if (fxOn) "call" else "off(MIC)"} | gain=x${"%.1f".format(gain)}"
+                "aec=$aecOn | ns=$nsOn | fx=${if (fxOn) "call" else "off(MIC)"} | gain=x${fmtGain()}"
         )
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
@@ -391,19 +398,19 @@ object LiveSession {
                     if (now - micLoggedAt >= 5000) {
                         TomaLog.line(
                             "LIVE", "mic",
-                            "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | rms=${micPeak / 900} | " +
-                                "gain=x${"%.1f".format(gain)} | muted=$micMuted | ${now - micLoggedAt}ms"
+                            "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | " +
+                                "gain=x${fmtGain()} | skipped=$micMuted | ${now - micLoggedAt}ms"
                         )
-                        // الهدف: القمة الخام بين 4000 و 20000
-                        val target = when {
-                            micPeak < 1200 -> (gain * 2.0).coerceAtMost(MAX_GAIN)
-                            micPeak < 4000 -> (gain * 1.4).coerceAtMost(MAX_GAIN)
-                            micPeak > 24000 -> (gain / 1.4).coerceAtLeast(1.0)
-                            else -> gain
-                        }
-                        if (kotlin.math.abs(target - gain) > 0.05) {
-                            gain = target
-                            TomaLog.line("LIVE", "gain", "x${"%.1f".format(gain)} | peak=$micPeak")
+                        // المكسب من قمة ناعمة لآخر ثواني، بحد أقصى x4، وبيتغيّر كل 3 ثواني كتير.
+                        // وقمة قريبة من الصفر معناها سكوت مش صوت واطي — مش بنرفع المكسب عليها.
+                        windowMax = maxOf(micPeak, (windowMax * 2) / 3)
+                        if (windowMax > 300) {
+                            val want = (TARGET_PEAK.toDouble() / windowMax).coerceIn(1.0, MAX_GAIN)
+                            if (now - gainChangedAt > 3000 && kotlin.math.abs(want - gain) > 0.3) {
+                                gain = want
+                                gainChangedAt = now
+                                TomaLog.line("LIVE", "gain", "x${fmtGain()} | peak=$windowMax")
+                            }
                         }
                         micLoggedAt = now
                         micPeak = 0
