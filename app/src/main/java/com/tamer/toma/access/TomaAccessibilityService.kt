@@ -155,15 +155,6 @@ class TomaAccessibilityService : AccessibilityService() {
             TomaLog.line("TYPE", "no-field", "index=$index")
             return false
         }
-        // الخانة لازم تكون ماسكة التركيز الأول، وإلا ACTION_SET_TEXT بيروح في الهوا
-        val before = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-        if (before == null) {
-            runCatching { target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
-            Thread.sleep(250)
-        }
-        val focusedNow = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-        TomaLog.line("TYPE", "focus", "index=$index | focused=${focusedNow != null} | cls=${target.className}")
-        val field = focusedNow ?: target
         val args = android.os.Bundle().apply {
             putCharSequence(
                 AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
@@ -171,16 +162,16 @@ class TomaAccessibilityService : AccessibilityService() {
             )
         }
         val set = runCatching {
-            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         }.getOrDefault(false)
         TomaLog.line("TYPE", "set-text", "index=$index | ok=$set | chars=${text.length}")
         if (set) return true
         // بديل: نركّز الخانة ونلصق من الحافظة
         return runCatching {
-            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             val cm = getSystemService(android.content.ClipboardManager::class.java)
             cm?.setPrimaryClip(android.content.ClipData.newPlainText("toma", text))
-            val pasted = field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            val pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             TomaLog.line("TYPE", "paste", "index=$index | ok=$pasted")
             pasted
         }.getOrDefault(false)
@@ -228,17 +219,7 @@ class TomaAccessibilityService : AccessibilityService() {
         }
         val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
         if (focused != null && focused.isEditable) return focused
-        if (root != null) findFirstEditable(root, 0)?.let { return it }
-        // الخانة ممكن تكون في نافذة تانية (شاشة بحث/كيبورد) — بنلف على كل النوافذ
-        val wins = runCatching { windows }.getOrNull().orEmpty()
-        for (w in wins) {
-            val r = runCatching { w.root }.getOrNull() ?: continue
-            findFirstEditable(r, 0)?.let {
-                TomaLog.line("TYPE", "field-window", "win=${w.title?.take(20)}")
-                return it
-            }
-        }
-        return null
+        return if (root != null) findFirstEditable(root, 0) else null
     }
 
     private fun findNodeAt(node: AccessibilityNodeInfo, x: Int, y: Int, depth: Int): AccessibilityNodeInfo? {

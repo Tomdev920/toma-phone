@@ -43,7 +43,7 @@ object DirectActions {
 
     val NAMES = listOf(
         "set_alarm", "set_timer", "reminder", "call", "send_sms",
-        "open_url", "media", "toggle", "notify"
+        "open_url", "open_link", "media", "toggle", "notify"
     )
 
     fun isDirect(action: String): Boolean = NAMES.contains(action)
@@ -72,7 +72,7 @@ object DirectActions {
         "reminder" -> reminder(ctx, p)
         "call" -> call(ctx, p)
         "send_sms" -> sendSms(ctx, p)
-        "open_url" -> openUrl(ctx, p)
+        "open_url", "open_link" -> openUrl(ctx, p)
         "media" -> media(ctx, p)
         "toggle" -> toggle(ctx, p)
         "notify" -> notify(ctx, p)

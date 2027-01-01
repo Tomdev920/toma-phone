@@ -84,7 +84,7 @@ object Planner {
         - reminder: تذكير. حط النص في title، والساعة في hour/minute لو معروفين.
         - call: مكالمة. حط الرقم في number، أو اسم الشخص في contact.
         - send_sms: رسالة. الرقم في number (أو الاسم في contact) والنص في text.
-        - open_url: يفتح لينك. حط اللينك في url.
+        - open_url (أو open_link): يفتح لينك في المتصفح على طول. حط اللينك الكامل في url.
         - media: تشغيل/إيقاف/تالي/سابق للميديا. حط media = "play" أو "pause" أو "next" أو "previous".
         - toggle: wifi أو bluetooth أو brightness أو torch. حط الاسم في target.
         - notify: إشعار. حط العنوان في title والنص في text.
@@ -101,6 +101,9 @@ object Planner {
         - لو الطلب قصير ومش واضح لوحده زي «اتأكد تاني» أو «كمّل» أو «تاني» أو «لأ مش كده»،
           فهو بيكمّل الأمر اللي قبله: افهمه من «آخر أوامر قبل كده» وكمّل من غير ما تسأل
           «مش فاهم».
+        - لو تامر طلب تطبيق مش موجود في قايمة التطبيقات (زي أمازون)، متوقفش وتقول مش لاقيه:
+          افتح موقعه في المتصفح بـopen_url (مثلاً https://www.amazon.com) وكمّل نفس الخطوات هناك.
+          الموقع بياخد نفس الأكشنات (tap / type / enter / scroll).
         - لو مفيش عنصر بيطابق الطلب، ارجّع fail وقول السبب في say.
         - متختارش عنصر مالوش علاقة. متدوسش على "إعلان" أو "إغلاق" من نفسك.
         - say: جملة قصيرة بالمصري بتقول اللي هتعمله أو اللي حصل.
@@ -150,7 +153,7 @@ object Planner {
                     .put("action", JSONObject().put("type", "STRING")
                         .put("enum", JSONArray(listOf(
                             "open_app", "tap", "scroll", "back", "type", "enter", "list_apps", "done", "fail",
-                            "set_alarm", "set_timer", "reminder", "call", "send_sms", "open_url", "media", "toggle", "notify"
+                            "set_alarm", "set_timer", "reminder", "call", "send_sms", "open_url", "open_link", "media", "toggle", "notify"
                         ))))
                     .put("index", JSONObject().put("type", "INTEGER"))
                     .put("text", JSONObject().put("type", "STRING"))
