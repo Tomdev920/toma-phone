@@ -117,6 +117,9 @@ object LiveSession {
     @Volatile private var armedPeak = 0
     @Volatile private var sessionOpenedAt = 0L
     @Volatile private var speechBlockedLogged = false
+    @Volatile private var mediaMuted = false
+    private var savedMusicVolume = -1
+    private var focusRequest: android.media.AudioFocusRequest? = null
     @Volatile private var speechEndedAt = 0L
     @Volatile var useRealtimeConfig = true
     @Volatile private var switchedToMic = false
@@ -293,6 +296,7 @@ object LiveSession {
         out = null
         runCatching { ws?.close(1000, reason.take(50)) }
         ws = null
+        restoreMedia(audioManager)
         runCatching {
             audioManager?.isSpeakerphoneOn = false
             // لو حد كتم المايك على مستوى الجهاز، بنفكّه عند الخروج
@@ -340,7 +344,62 @@ object LiveSession {
 
     // ---------- الصوت ----------
 
+    /**
+     * الصدى أصله إن المايك بيفتح والسماعة لسه شغالة. قبل ما نفتح الريكوردر:
+     * بنكتم ستريم الموسيقى وبناخد تركيز صوت مؤقت حصري، وبنرجّع كل حاجة بعدين.
+     */
+    private fun muteMediaForMic(am: android.media.AudioManager) {
+        runCatching {
+            if (!mediaMuted) {
+                mediaMuted = true
+                savedMusicVolume = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                am.adjustStreamVolume(
+                    android.media.AudioManager.STREAM_MUSIC,
+                    android.media.AudioManager.ADJUST_MUTE,
+                    0
+                )
+                val req = android.media.AudioFocusRequest.Builder(
+                    android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                )
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                focusRequest = req
+                val got = am.requestAudioFocus(req)
+                TomaLog.line("AUDIO", "focus", "granted=${got == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED} | mediaMuted=true")
+            }
+        }.onFailure { TomaLog.line("AUDIO", "focus-fail", (it.message ?: it.javaClass.simpleName).take(80)) }
+    }
+
+    private fun restoreMedia(am: android.media.AudioManager?) {
+        runCatching {
+            if (mediaMuted) {
+                mediaMuted = false
+                am?.adjustStreamVolume(
+                    android.media.AudioManager.STREAM_MUSIC,
+                    android.media.AudioManager.ADJUST_UNMUTE,
+                    0
+                )
+                if (savedMusicVolume > 0) {
+                    am?.setStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        savedMusicVolume,
+                        0
+                    )
+                }
+                focusRequest?.let { am?.abandonAudioFocusRequest(it) }
+                focusRequest = null
+                TomaLog.line("AUDIO", "focus", "released | vol=$savedMusicVolume")
+            }
+        }
+    }
+
     fun startMic(ctx: Context) {
+        audioManager?.let { muteMediaForMic(it) }
         val minBuf = AudioRecord.getMinBufferSize(
             MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
@@ -1052,7 +1111,7 @@ object LiveSession {
                                         JSONObject()
                                             .put("disabled", false)
                                             .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-                                            .put("silenceDurationMs", 800)
+                                            .put("silenceDurationMs", 500)
                                     )
                                     .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS")
                             )
