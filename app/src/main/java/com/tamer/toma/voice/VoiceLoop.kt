@@ -17,7 +17,7 @@ object VoiceLoop {
 
     /** كام مرة ورا بعض من غير كلام نقفل. */
     private const val MAX_SILENCE = 2
-    private const val AFTER_REPLY_MS = 150L
+    private const val AFTER_REPLY_MS = 250L
 
     private val STOP_WORDS = listOf("خلاص", "سلام", "كفايه", "كفاية", "بطل", "وقف", "اسكت", "كفى")
 
