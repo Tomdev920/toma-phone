@@ -13,7 +13,7 @@ import com.tamer.toma.data.TomaLog
 object MicPick {
 
     private const val RATE = 16_000
-    private const val THRESHOLD = 50
+    /** مفيش عتبة صوت: القبول على إن الريكوردر فتح وقرأ بايتات، مش على حد صوت. */
 
     @Volatile var source: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION
     @Volatile var failed = false
@@ -30,21 +30,23 @@ object MicPick {
                 MediaRecorder.AudioSource.MIC
             )
             for (src in order) {
-                val peak = probe(src)
-                TomaLog.line("MIC", "pick", "source=$src | peak=$peak")
-                if (peak > THRESHOLD) {
+                val ok = probe(src)
+                if (ok) {
                     source = src
                     TomaLog.line("MIC", "picked", "source=$src")
                     return
                 }
             }
             failed = true
-            TomaLog.line("MIC", "picked", "مفيش مصدر بيرجّع صوت — كله ساكت")
+            TomaLog.line("MIC", "picked", "كل المصادر فشلت تفتح أو تقرأ")
         }
     }
 
-    /** قراءة 300ms من مصدر واحد ثم إغلاقه فورًا قبل أي ريكوردر تاني. */
-    private fun probe(src: Int): Int {
+    /**
+     * فحص مصدر واحد: فتح + startRecording + قراءة أكبر من صفر.
+     * القمة بتتسجل للمعلومة بس — السكوت مش سبب رفض.
+     */
+    private fun probe(src: Int): Boolean {
         val minBuf = AudioRecord.getMinBufferSize(
             RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
@@ -54,7 +56,10 @@ object MicPick {
             rec = AudioRecord(
                 src, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize
             )
-            if (rec.state != AudioRecord.STATE_INITIALIZED) return 0
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                TomaLog.line("MIC", "pick", "source=$src | state=${rec.state} | فشل الفتح")
+                return false
+            }
             rec.startRecording()
             val buf = ShortArray(4800)
             val n = rec.read(buf, 0, buf.size)
@@ -63,10 +68,14 @@ object MicPick {
                 val v = kotlin.math.abs(buf[i].toInt())
                 if (v > peak) peak = v
             }
-            peak
+            TomaLog.line(
+                "MIC", "pick",
+                "source=$src | state=${rec.state} | recording=${rec.recordingState} | read=$n | peak=$peak"
+            )
+            n > 0 && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING
         } catch (t: Throwable) {
             TomaLog.line("MIC", "probe-fail", "source=$src | ${t.javaClass.simpleName}")
-            0
+            false
         } finally {
             runCatching { rec?.stop() }
             runCatching { rec?.release() }

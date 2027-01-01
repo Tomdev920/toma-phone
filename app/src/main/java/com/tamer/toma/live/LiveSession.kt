@@ -595,6 +595,7 @@ object LiveSession {
                         i += 2
                     }
                     // القمة بعد المكسب هي اللي بتتحسب — قبل المكسب كانت البوابة بترمي كل حاجة
+                    var floorNowRef = maxOf(8, rollingMax * 15 / 100)
                     var gPeak = 0
                     var g = 0
                     while (g + 1 < n) {
@@ -604,7 +605,7 @@ object LiveSession {
                         g += 2
                     }
                     if (gPeak > micPeak) micPeak = gPeak
-                    if (gPeak > 300) lastAudibleAt = now
+                    if (gPeak >= floorNowRef) lastAudibleAt = now
                     if (now - micLoggedAt >= 5000) {
                         TomaLog.line(
                             "LIVE", "mic",
@@ -621,9 +622,11 @@ object LiveSession {
                     }
                     // بوابة طاقة على المستوى بعد المكسب، وأرضية بتتعاير من قمة آخر ٣٠ ثانية
                     // على الجهاز نفسه: max(60, rollingMax * 0.12).
+                    // مفيش رقم صوت مطلق خالص: الأرضية نسبة من قمة الجهاز نفسه.
+                    // على جهاز عالي القمة بتستقر في الآلاف، وعلى جهازه حوالي ٣٣ — والحالتين الكلام بيعدي.
                     if (gPeak > rollingMax) rollingMax = gPeak
                     rollingMax = (rollingMax * 995) / 1000
-                    val floorNow = maxOf(60, rollingMax * 12 / 100)
+                    val floorNow = maxOf(8, rollingMax * 15 / 100)
                     if (gPeak < floorNow) {
                         gatedFrames += 1
                         if (now - gateLoggedAt >= 5000) {
