@@ -14,6 +14,16 @@ import java.util.concurrent.TimeUnit
  */
 object Planner {
 
+    /** نص الخطأ من رد جوجل: الحالة والرسالة. */
+    private fun apiError(raw: String, httpCode: Int): String {
+        val o = runCatching { JSONObject(raw) }.getOrNull()
+        val err = o?.optJSONObject("error")
+        val status = err?.optString("status").orEmpty()
+        val msg = err?.optString("message").orEmpty().ifEmpty { raw }
+        val joined = listOf(status, msg).filter { it.isNotBlank() }.joinToString(" — ")
+        return joined.replace("\n", " ").take(180).ifBlank { "HTTP $httpCode" }
+    }
+
     data class Plan(
         val action: String,
         val index: Int,
