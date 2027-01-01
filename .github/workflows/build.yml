@@ -1,0 +1,51 @@
+name: Build TOMA APK
+
+on:
+  push:
+    branches: [main, rebuild]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keys/toma-phone.jks"
+          ls -l "$RUNNER_TEMP/keys/toma-phone.jks"
+
+      - name: Build release
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/keys/toma-phone.jks
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: toma-phone
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:assembleDebug
+
+      - name: Verify
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)
+          "$BT/aapt2" dump badging "$APK" | head -1
+          "$BT/apksigner" verify --print-certs "$APK" | head -3
+          md5sum "$APK"; sha256sum "$APK"; ls -l "$APK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toma-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+
