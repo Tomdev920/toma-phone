@@ -193,6 +193,44 @@ object AgentLoop {
         Result(false, lastSay.ifBlank { "وصلت لآخر محاولة من غير ما أخلص" }, steps)
     }
 
+    /**
+     * بتنفّذ سطور أوامر على الشاشة الحالية وبترجّع ملخص الشاشة بعدها.
+     * ده اللي أداة Live بتنادي عليه — نفس المنفّذ بالظبط.
+     */
+    suspend fun runLines(ctx: Context, lines: List<String>): String = withContext(Dispatchers.Default) {
+        val appCtx = ctx.applicationContext
+        val svc = TomaAccessibilityService.instance
+            ?: return@withContext "خدمة الوصول مش شغالة"
+        var elements = svc.dumpScreen()
+        svc.setElements(elements)
+        val out = StringBuilder()
+        for (raw in lines.take(MAX_STEPS)) {
+            val cmd = CommandLine.parse(raw) ?: continue
+            if (cmd.kind == "say") continue
+            if (cmd.kind == "done" || cmd.kind == "fail") {
+                out.append("${cmd.kind}: ${cmd.say}\n")
+                break
+            }
+            if (!CommandLine.matches(cmd, elements)) {
+                out.append("توقفت: «${raw.take(40)}» مش مطابق للشاشة\n")
+                break
+            }
+            val started = System.currentTimeMillis()
+            val err = execute(appCtx, svc, cmd, elements)
+            TomaLog.line("ACT", cmd.kind, "live | ${System.currentTimeMillis() - started}ms | ${err ?: "ok"}")
+            out.append(if (err == null) "${cmd.kind}: ok\n" else "${cmd.kind}: $err\n")
+            if (err != null) break
+            awaitQuiet(svc)
+            val after = svc.dumpScreen()
+            svc.setElements(after)
+            val (d, _) = diff(elements, after)
+            out.append("الشاشة: $d\n")
+            elements = after
+        }
+        val list = ScreenDump.render(elements).take(2500)
+        "النتيجة:\n$out\nالشاشة دلوقتي:\n$list"
+    }
+
     /** تنفيذ أمر واحد. بيرجّع رسالة فشل أو null لو مشي. */
     private suspend fun execute(
         ctx: Context,

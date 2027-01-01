@@ -33,6 +33,10 @@ object Prefs {
     // commit مش apply: العلم بيتكتب وقت الكراش، ولازم يكون على القرص قبل موت العملية
     fun setDroplet(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("droplet", on).commit()
 
+    /** وضع Gemini Live — جلسة صوت واحدة. البديل هو الوضع الحالي. */
+    fun live(ctx: Context): Boolean = p(ctx).getBoolean("live", false)
+    fun setLive(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("live", on).apply()
+
     fun bubbleOn(ctx: Context): Boolean = p(ctx).getBoolean("bubble", true)
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
 

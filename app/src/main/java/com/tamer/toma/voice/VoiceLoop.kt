@@ -35,6 +35,19 @@ object VoiceLoop {
     fun start(context: Context) {
         val app = context.applicationContext
         if (active) return
+        // وضع Live لو مفعّل؛ لو فشل بنكمّل بالوضع الحالي زي ما هو
+        if (Prefs.live(app)) {
+            val err = com.tamer.toma.live.LiveSession.start(app)
+            if (err == null) {
+                active = true
+                ctx = app
+                lastPartial = ""
+                TomaLog.line("LOOP", "live", "جلسة Live فتحت")
+                return
+            }
+            TomaLog.line("LOOP", "live-failed", "$err — رجعت للوضع الحالي")
+            Prefs.setLive(app, false)
+        }
         active = true
         ctx = app
         lastPartial = ""
@@ -53,6 +66,7 @@ object VoiceLoop {
         ctx?.let { Prefs.setContinuous(it, false) }
         VoiceController.stopListening()
         VoiceController.stopSpeaking()
+        com.tamer.toma.live.LiveSession.stop(reason)
         VoiceRunner.cancel("الحلقة اتقفلت: $reason")
         VoiceRunner.setListening(false)
         TomaVoiceService.stop(ctx)
