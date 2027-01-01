@@ -50,11 +50,9 @@ private val Bad = Color(0xFFB3261E)
 
 class MainActivity : ComponentActivity() {
 
-    private val listenRequest = mutableStateOf(0)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.getBooleanExtra("listen", false) == true) listenRequest.value = listenRequest.value + 1
+        if (intent.getBooleanExtra("listen", false)) listenRequest.value = listenRequest.value + 1
         setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -66,10 +64,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent?) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent?.getBooleanExtra("listen", false) == true) listenRequest.value = listenRequest.value + 1
+        if (intent.getBooleanExtra("listen", false)) listenRequest.value = listenRequest.value + 1
     }
 
     override fun onDestroy() {
@@ -85,6 +83,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private val a11yTick = mutableStateOf(0)
+private val listenRequest = mutableStateOf(0)
 private val startListenRef = mutableStateOf<(() -> Unit)?>(null)
 
 @Composable
