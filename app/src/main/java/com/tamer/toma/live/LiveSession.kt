@@ -122,6 +122,7 @@ object LiveSession {
     @Volatile private var rollingMax = 0
     @Volatile private var zeroSince = 0L
     @Volatile private var raw5Max = 0
+    @Volatile private var preferredInput: android.media.AudioDeviceInfo? = null
     private var deviceCallback: android.media.AudioDeviceCallback? = null
     @Volatile private var zeroReported = false
     @Volatile private var audioFirstLogged = false
@@ -167,6 +168,14 @@ object LiveSession {
     fun isActive(): Boolean = active.get()
 
     fun isReconnecting(): Boolean = reconnecting
+
+    /** بعد أي تغيير في المسار بنعيد تثبيت مايك الموبايل. */
+    private fun reapplyPreferred() {
+        val p = preferredInput ?: return
+        val m = mic ?: return
+        val ok = runCatching { m.setPreferredDevice(p) }.getOrDefault(false)
+        TomaLog.line("MIC", "route-keep", "${devTypeName(p.type)}:${p.productName} | ok=$ok")
+    }
 
     /** اسم نوع جهاز الإدخال — الدالة الساكنة مش موجودة في كل نسخ الـSDK. */
     private fun devTypeName(type: Int): String = when (type) {
@@ -436,6 +445,22 @@ object LiveSession {
             stop("المايك مش متاح")
             return
         }
+        // المسار مش هيتقرر لوحده: بنفضّل مايك الموبايل نفسه قبل بدء التسجيل
+        runCatching {
+            val a = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val inputs = a.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+            val builtin = inputs.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC }
+            if (builtin != null) {
+                preferredInput = builtin
+                val ok = opened.setPreferredDevice(builtin)
+                TomaLog.line(
+                    "MIC", "prefer",
+                    "${devTypeName(builtin.type)}:${builtin.productName} | ok=$ok"
+                )
+            } else {
+                TomaLog.line("MIC", "no-builtin", "مفيش مايك مبني — بستخدم اللي موجود")
+            }
+        }.onFailure { TomaLog.line("MIC", "prefer-fail", it.javaClass.simpleName) }
         // مفيش أي مؤثر صوتي في البيلد ده: عايزين نعرف إذا كان AEC هو اللي بيمسح صوته
         TomaLog.line("AEC", "off", "source=$micSource")
         TomaLog.line("MIC", "source", "$micSource")
@@ -450,6 +475,7 @@ object LiveSession {
             }
             TomaLog.line("MIC", "devices", list.ifBlank { "مفيش" })
             val routed = runCatching { opened.routedDevice }.getOrNull()
+                ?: runCatching { opened.recordingInfo.preferredDevice }.getOrNull()
             TomaLog.line(
                 "MIC", "routed",
                 routed?.let { "${devTypeName(it.type)}:${it.productName}" } ?: "غير معروف"
@@ -469,9 +495,11 @@ object LiveSession {
             deviceCallback = object : android.media.AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out android.media.AudioDeviceInfo>?) {
                     TomaLog.line("MIC", "route-change", "added | ${addedDevices?.size ?: 0}")
+                    reapplyPreferred()
                 }
                 override fun onAudioDevicesRemoved(removedDevices: Array<out android.media.AudioDeviceInfo>?) {
                     TomaLog.line("MIC", "route-change", "removed | ${removedDevices?.size ?: 0}")
+                    reapplyPreferred()
                 }
             }
             deviceCallback?.let { a.registerAudioDeviceCallback(it, null) }
