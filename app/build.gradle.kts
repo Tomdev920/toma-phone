@@ -12,8 +12,8 @@ android {
     applicationId = "com.tamer.toma"
     minSdk = 30
     targetSdk = 36
-    versionCode = 17
-    versionName = "0.16.0"
+    versionCode = 18
+    versionName = "0.16.1"
     resourceConfigurations += listOf("ar", "en")
     // أندرويد فقط: arm64 + armv7. مفيش x86 عشان حجم الـAPK.
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

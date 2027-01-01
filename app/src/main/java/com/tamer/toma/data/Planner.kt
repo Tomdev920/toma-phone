@@ -196,7 +196,15 @@ object Planner {
         // 0.5.0: موديل واحد، محاولة واحدة، ومهلة قصيرة. مفيش Helium ولا تبديل موديلات.
         val model = resolveModel(ctx, key)
         val startedAt = System.currentTimeMillis()
-        val outcome = callOnce(model, body, key)
+        // 429/503 بس: محاولتين زيادة على نفس الموديل. مفيش تبديل موديل ومفيش retry لأي خطأ تاني.
+        var outcome = callOnce(model, body, key)
+        var retries = 0
+        while (retries < 2 && outcome is Outcome.Retry && (outcome.code == 429 || outcome.code == 503)) {
+            retries += 1
+            TomaLog.line("PLAN", "retry", "model=${model.id} | code=${outcome.code} | محاولة $retries من 2 بعد 700ms")
+            Thread.sleep(700L)
+            outcome = callOnce(model, body, key)
+        }
         val took = System.currentTimeMillis() - startedAt
         TomaLog.line("PLAN", "latency", "model=${model.id} | ${took}ms | ${outcome.javaClass.simpleName}")
         return when (outcome) {

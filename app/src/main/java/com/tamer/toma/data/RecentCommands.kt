@@ -32,12 +32,29 @@ object RecentCommands {
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * نص الخطأ الخام من المزوّد مايدخلش تاريخ الأوامر: الأمر اللي فشل بيتسجل
+     * بسبب عربي قصير، عشان الأمر اللي بعده ما يفتكرش إن حاجة حصلت.
+     */
+    private fun clean(say: String, ok: Boolean): String {
+        if (ok) return say.trim().take(160)
+        val cut = say.substringBefore("آخر رد").trim()
+        return when {
+            cut.contains("الموديل مشغول") -> "وقف: الموديل كان مشغول"
+            cut.contains("جيميني رد") || cut.contains("HTTP") || cut.contains("UNAVAILABLE") -> "وقف: الموديل مردّش"
+            cut.contains("مفتاح Gemini") || cut.contains("المفتاح") -> "وقف: مفيش مفتاح شغال"
+            cut.isBlank() -> "وقف"
+            else -> cut.take(140)
+        }
+    }
+
     @Synchronized
     fun add(ctx: Context, q: String, say: String, ok: Boolean) {
         if (q.isBlank()) return
+        val safeSay = clean(say, ok)
         runCatching {
             val all = ArrayList(list(ctx))
-            all.add(Entry(q.take(160), say.take(160), ok))
+            all.add(Entry(q.take(160), safeSay, ok))
             val keep = all.takeLast(MAX)
             val arr = JSONArray()
             keep.forEach {
