@@ -39,6 +39,9 @@ object VoiceLoop {
         if (Prefs.live(app)) {
             // من غير الخدمة الأمامية أندرويد بيمنع المايك في الخلفية و read بيرجع صفر
             TomaVoiceService.start(app)
+            // لو فيه تعرّف كلام قديم ماسك المايك، لازم يتقفل الأول وإلا AudioRecord بياخد سكوت
+            VoiceController.stopListening()
+            VoiceController.stopSpeaking()
             val err = com.tamer.toma.live.LiveSession.start(app)
             if (err == null) {
                 active = true

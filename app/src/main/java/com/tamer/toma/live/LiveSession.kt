@@ -80,6 +80,9 @@ object LiveSession {
     @Volatile private var playBytes = 0L
     @Volatile private var frames = 0L
     @Volatile private var firstChunkLogged = false
+    @Volatile private var playLoggedAt = 0L
+    @Volatile private var playBadLoggedAt = 0L
+    @Volatile private var micPeak = 0
     private var micBad = 0
     private var micBadLoggedAt = 0L
 
@@ -104,16 +107,30 @@ object LiveSession {
         ready = false
         firstFrameLogged = false
         setupSent = false
+        micChunks = 0L
+        micBytes = 0L
+        micPeak = 0
+        micLoggedAt = 0L
+        playBytes = 0L
+        playLoggedAt = 0L
+        playBadLoggedAt = 0L
+        frames = 0L
+        firstChunkLogged = false
+        micSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION
         Prefs.setLive(app, true)
         VoiceRunner.setListening(true)
         VoiceRunner.setPhase("think")
 
         TomaLog.line("LIVE", "url", WS_BASE)
         runCatching {
-            audioManager = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-            audioManager?.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-            TomaLog.line("LIVE", "audio-mode", "mode=${audioManager?.mode}")
-        }
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            audioManager = am
+            am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+            // من غير دي الصوت بيروح للسماعة الداخلية وبيبقى مفيش صوت مسموع
+            am.isSpeakerphoneOn = true
+            am.isMicrophoneMute = false
+            TomaLog.line("LIVE", "audio-mode", "mode=${am.mode} | speaker=${am.isSpeakerphoneOn} | micMute=${am.isMicrophoneMute}")
+        }.onFailure { TomaLog.line("LIVE", "audio-mode-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
         val req = Request.Builder().url("$WS_BASE?key=$key").build()
         ws = http.newWebSocket(req, Listener(model))
         startMic(app)
@@ -139,7 +156,10 @@ object LiveSession {
         out = null
         runCatching { ws?.close(1000, reason.take(50)) }
         ws = null
-        runCatching { audioManager?.mode = android.media.AudioManager.MODE_NORMAL }
+        runCatching {
+            audioManager?.isSpeakerphoneOn = false
+            audioManager?.mode = android.media.AudioManager.MODE_NORMAL
+        }
         audioManager = null
         appCtx?.let { Prefs.setLive(it, false) }
         VoiceRunner.setListening(false)
@@ -240,12 +260,22 @@ object LiveSession {
                         firstChunkLogged = true
                         TomaLog.line("LIVE", "mic-first", "bytes=$n | rate=$MIC_RATE | fmt=PCM16")
                     }
+                    var peak = 0
+                    var i = 0
+                    while (i + 1 < n) {
+                        val v = ((buf[i].toInt() and 0xFF) or (buf[i + 1].toInt() shl 8)).toShort().toInt()
+                        val a = if (v < 0) -v else v
+                        if (a > peak) peak = a
+                        i += 2
+                    }
+                    if (peak > micPeak) micPeak = peak
                     if (now - micLoggedAt >= 1000) {
                         TomaLog.line(
                             "LIVE", "mic",
-                            "chunks=$micChunks | bytes=$micBytes | ${now - micLoggedAt}ms"
+                            "chunks=$micChunks | bytes=$micBytes | peak=$micPeak | ${now - micLoggedAt}ms"
                         )
                         micLoggedAt = now
+                        micPeak = 0
                     }
                     val data = Base64.encodeToString(buf.copyOf(n), Base64.NO_WRAP)
                     send(
@@ -274,11 +304,12 @@ object LiveSession {
         val minBuf = AudioTrack.getMinBufferSize(
             OUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
-        val t = runCatching {
+        val bufSize = (minBuf * 2).coerceAtLeast(8192)
+        fun build(usage: Int): AudioTrack? = runCatching {
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setUsage(usage)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
@@ -289,13 +320,31 @@ object LiveSession {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes((minBuf * 2).coerceAtLeast(8192))
+                .setBufferSizeInBytes(bufSize)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-        }.getOrNull() ?: return null
+        }.getOrNull()
+        // نفس اللي في tom-client: استخدام مكالمة، ولو الجهاز رفضه نرجع للميديا
+        var usage = "VOICE_COMMUNICATION"
+        var t = build(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+        if (t == null || t.state != AudioTrack.STATE_INITIALIZED) {
+            TomaLog.line("LIVE", "speaker-failed", "VOICE_COMMUNICATION — بجرب USAGE_MEDIA")
+            usage = "MEDIA"
+            t = build(AudioAttributes.USAGE_MEDIA)
+        }
+        if (t == null || t.state != AudioTrack.STATE_INITIALIZED) {
+            TomaLog.line("LIVE", "speaker-failed", "مش قادر أفتح مخرج الصوت")
+            return null
+        }
         runCatching { t.play() }
         out = t
-        TomaLog.line("LIVE", "play", "created | rate=$OUT_RATE | channels=1")
+        TomaLog.line(
+            "LIVE", "play", "created | rate=$OUT_RATE | channels=1 | buf=$bufSize | usage=$usage"
+        )
+        TomaLog.line(
+            "LIVE", "speaker-ready",
+            "state=${t.state} | playState=${t.playState} | rate=${t.sampleRate} | buf=$bufSize | usage=$usage"
+        )
         return t
     }
 
@@ -307,9 +356,25 @@ object LiveSession {
         }
         VoiceRunner.setPhase("speak")
         val wrote = runCatching { t.write(pcm, 0, pcm.size) }.getOrDefault(-1)
+        if (wrote <= 0) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - playBadLoggedAt > 1000) {
+                playBadLoggedAt = now
+                TomaLog.line(
+                    "LIVE", "play-write",
+                    "wrote=$wrote | state=${t.state} | playState=${t.playState} | buf=$playBytes"
+                )
+            }
+        }
         playBytes += pcm.size
-        if (playBytes <= pcm.size * 3L) {
-            TomaLog.line("LIVE", "play", "bytes=$wrote | total=$playBytes | rate=$OUT_RATE | channels=1")
+        val nowMs = SystemClock.elapsedRealtime()
+        if (playLoggedAt == 0L) playLoggedAt = nowMs
+        if (nowMs - playLoggedAt >= 1000) {
+            playLoggedAt = nowMs
+            TomaLog.line(
+                "LIVE", "play",
+                "total=$playBytes | wrote=$wrote | playState=${t.playState} | ms=${nowMs - startedAt}"
+            )
         }
         lastActivity = SystemClock.elapsedRealtime()
     }
