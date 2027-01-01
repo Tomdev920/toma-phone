@@ -261,7 +261,7 @@ object LiveSession {
                 Thread.sleep(150)
             }
         }
-        val opened: AudioRecord = opened
+        val opened: AudioRecord? = rec
         if (opened == null) {
             TomaLog.line("LIVE", "mic-fail", "مش قادر أفتح المايك بعد 6 محاولات | source=$micSource")
             stop("المايك مش متاح")
