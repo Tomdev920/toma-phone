@@ -15,9 +15,13 @@ data class UiElement(
     val bounds: Rect,
     val clickable: Boolean,
     val scrollable: Boolean,
-    val editable: Boolean
+    val editable: Boolean,
+    val hint: String = ""
 ) {
-    val label: String get() = text.ifBlank { desc }.ifBlank { cls.substringAfterLast('.') }
+    /** الاسم: النص، وإلا الوصف، وإلا الـhint، وإلا اسم عام حسب نوع العنصر. */
+    val label: String
+        get() = text.ifBlank { desc }.ifBlank { hint }
+            .ifBlank { if (editable) "خانة كتابة" else if (clickable) "زرار" else cls.substringAfterLast('.') }
 
     /** سطر مضغوط للموديل: رقم | نص | كلاس | حدود | أعلام. */
     fun compact(): String {
@@ -51,8 +55,11 @@ object ScreenDump {
             val clickable = runCatching { node.isClickable }.getOrDefault(false)
             val scrollable = runCatching { node.isScrollable }.getOrDefault(false)
             val editable = runCatching { node.isEditable }.getOrDefault(false)
+            val hint = runCatching { node.hintText?.toString()?.trim().orEmpty() }.getOrDefault("")
             val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
-            if (visible && (text.isNotEmpty() || desc.isNotEmpty())) {
+            // خانة فاضية مفيهاش نص ولا وصف — الـhint هو اللي بيعرّفها،
+            // والأزرار اللي عليها أيقونة بس مفيهاش نص خالص. الحالتين كانوا بيتشالوا من القايمة.
+            if (visible && (text.isNotEmpty() || desc.isNotEmpty() || editable || clickable)) {
                 val ok = runCatching { node.getBoundsInScreen(rect) }.isSuccess
                 if (ok && rect.width() > 0 && rect.height() > 0) {
                     out.add(
@@ -64,7 +71,8 @@ object ScreenDump {
                             bounds = Rect(rect),
                             clickable = clickable,
                             scrollable = scrollable,
-                            editable = editable
+                            editable = editable,
+                            hint = hint
                         )
                     )
                 }

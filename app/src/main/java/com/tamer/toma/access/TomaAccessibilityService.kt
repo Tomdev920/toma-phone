@@ -164,7 +164,7 @@ class TomaAccessibilityService : AccessibilityService() {
             val byBounds = findNodeAt(root, el.bounds.centerX(), el.bounds.centerY(), 0)
             if (byBounds != null && byBounds.isEditable) return byBounds
             // خانة حوالين العنصر (زي شريط الكتابة في واتساب)
-            findFirstEditable(byBounds, 0)?.let { return it }
+            if (byBounds != null) findFirstEditable(byBounds, 0)?.let { return it }
         }
         val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
         if (focused != null && focused.isEditable) return focused
