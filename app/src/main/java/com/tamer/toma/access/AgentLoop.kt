@@ -57,10 +57,12 @@ object AgentLoop {
         return text to added
     }
 
+    /** انتظار مبني على الأحداث: أول رد فعل للشاشة، وبعده هدوء قصير. */
     private suspend fun awaitQuiet(svc: TomaAccessibilityService) {
-        val started = System.currentTimeMillis()
-        svc.awaitQuiet(QUIET_MS, QUIET_MAX_MS)
-        TomaLog.line("WAIT", "quiet", "${System.currentTimeMillis() - started}ms")
+        val started = android.os.SystemClock.uptimeMillis()
+        svc.awaitAfterAction(actedAt = started, firstMs = 300, quietMs = 120, maxMs = QUIET_MAX_MS)
+        val total = android.os.SystemClock.uptimeMillis() - started
+        TomaLog.line("SETTLE", "done", "total=${total}ms")
     }
 
     suspend fun run(ctx: Context, request: String): Result = withContext(Dispatchers.Default) {

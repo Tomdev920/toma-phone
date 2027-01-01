@@ -37,6 +37,9 @@ class TomaAccessibilityService : AccessibilityService() {
         TomaLog.line("A11Y", "connected", "")
     }
 
+    /** متتبّع استقرار الشاشة بالأحداث بدل الاستطلاع كل ٥٠ مللي. */
+    val settle = SettleTracker()
+
     /** آخر حدث جاي من تطبيق تاني — أساس انتظار الهدوء. */
     @Volatile private var lastForeignEventAt = 0L
 
@@ -46,6 +49,7 @@ class TomaAccessibilityService : AccessibilityService() {
             // أحداث تطبيقنا نفسه (الفقاعة واللوحة) مش بتتحسب — وإلا كنا بنستنى نفسنا
             if (pkg.isNotEmpty() && pkg != packageName) {
                 lastForeignEventAt = System.currentTimeMillis()
+                settle.note()
                 // ختم تغيير المحتوى: عليه بنقرر نصور ولا لأ، قبل أي screenshot
                 val type = event?.eventType ?: 0
                 if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
@@ -59,12 +63,18 @@ class TomaAccessibilityService : AccessibilityService() {
 
     /** بيستنى لحد ما الشاشة تهدى: quietMs من غير حدث، وبسقف maxMs. */
     suspend fun awaitQuiet(quietMs: Long, maxMs: Long) {
-        val started = System.currentTimeMillis()
-        while (System.currentTimeMillis() - started < maxMs) {
-            val since = System.currentTimeMillis() - lastForeignEventAt
-            if (since >= quietMs) return
-            kotlinx.coroutines.delay(50L)
-        }
+        val since = android.os.SystemClock.uptimeMillis()
+        settle.awaitQuiet(since = since - quietMs, quietMs = quietMs, maxMs = maxMs)
+    }
+
+    /** أول رد فعل للشاشة بعد أمر بدأ عند actedAt، وبعده هدوء قصير. */
+    suspend fun awaitAfterAction(
+        actedAt: Long,
+        firstMs: Long = 300,
+        quietMs: Long = 120,
+        maxMs: Long = 1000
+    ) {
+        settle.afterAction(actedAt = actedAt, firstMs = firstMs, quietMs = quietMs, maxMs = maxMs)
     }
 
     override fun onInterrupt() = Unit
