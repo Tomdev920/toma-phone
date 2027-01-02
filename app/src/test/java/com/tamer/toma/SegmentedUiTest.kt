@@ -14,6 +14,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.width
+import androidx.compose.ui.unit.height
 import com.tamer.toma.ui.TOMA_VOICES
 import com.tamer.toma.ui.TomaCommandRow
 import com.tamer.toma.ui.TomaHomeScreen
