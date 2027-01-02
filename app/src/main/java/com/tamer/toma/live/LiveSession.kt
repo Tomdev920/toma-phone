@@ -441,7 +441,7 @@ object LiveSession {
 
     /** بيبعت الصورة للجلسة. لو الشكل مش مدعوم بيتسجل وبنكمل بالشجرة. */
     private fun sendImage(bmp: android.graphics.Bitmap): Boolean {
-        val ws = webSocket ?: return false
+        val socket = ws ?: return false
         return runCatching {
             val bos = java.io.ByteArrayOutputStream()
             bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos)
@@ -451,7 +451,7 @@ object LiveSession {
                 "realtimeInput",
                 JSONObject().put("mediaChunks", JSONArray().put(blob))
             )
-            ws.send(frame.toString())
+            socket.send(frame.toString())
             true
         }.onFailure { TomaLog.line("SOM", "send-fail", "${it.javaClass.simpleName}: ${it.message ?: ""}".take(80)) }
             .getOrDefault(false)
