@@ -18,7 +18,8 @@ object CommandLine {
     val VERBS = setOf(
         "tap", "type", "enter", "scroll", "back", "home", "recents", "long_press",
         "swipe", "drag", "open_app", "open_link", "alarm", "timer", "reminder",
-        "call", "sms", "toggle", "notify", "media", "say", "done", "fail", "clear"
+        "call", "sms", "toggle", "notify", "media", "say", "done", "fail", "clear",
+        "close_app"
     )
 
     /** بيحوّل سطر خام لأمر. null يعني سطر فاضي أو تعليق. */
@@ -38,6 +39,13 @@ object CommandLine {
                 Cmd(verb, index = idx, label = rest.substringAfter(' ', "").trim())
             }
             "clear" -> Cmd("clear", index = rest.trim().toIntOrNull() ?: -1, text = rest.trim())
+            // تنقّل صريح: عمره ما ينط لفعل تاني. قبل كده الأربعة دول كانوا بيرجعوا "enter"
+            "enter" -> Cmd("enter")
+            "back" -> Cmd("back")
+            "home" -> Cmd("home")
+            "recents" -> Cmd("recents")
+            // الخروج من تطبيق: باكدج اختياري، والافتراضي اللي قدامنا
+            "close_app" -> Cmd("close_app", text = rest)
             "type" -> {
                 val first = rest.substringBefore(' ')
                 val idx = first.toIntOrNull()

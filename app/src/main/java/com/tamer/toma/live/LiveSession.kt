@@ -1667,7 +1667,7 @@ object LiveSession {
                     LiveSession.speakOnce = true
                     TomaLog.line("LIVE", "speak-once", "requested-by-voice")
                 }
-                heardText = (heardText + it)
+                heardText = com.tamer.toma.data.TextOut.merge(heardText, it)
                 LiveSession.lastUserRequest = heardText
                 TomaLog.line("LIVE", "heard", it.take(160))
                 com.tamer.toma.voice.VoiceRunner.setHeard(heardText.take(200))
@@ -1677,7 +1677,7 @@ object LiveSession {
                 }
             }
             sc?.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
-                saidText = (saidText + it)
+                saidText = com.tamer.toma.data.TextOut.merge(saidText, it)
                 // وضع صامت: النص هو الرد — بيظهر في الفقاعة (وبيتقال بس لو طلب «اتكلم»)
                 LiveSession.onModelText(saidText)
                 TomaLog.line("LIVE", "said", it.take(160))
@@ -1981,7 +1981,10 @@ object LiveSession {
             .mapNotNull { com.tamer.toma.data.CommandLine.parse(it.trim())?.kind }
             .firstOrNull()
         val window = if (firstKind in IRREVERSIBLE_KINDS) DUP_SIDE_EFFECT_MS else DUP_SAME_TURN_MS
-        synchronized(seenCommands) {
+        // التنقّل مش تكرار: الرجوع مرتين ورا بعض طلب حقيقي، ومش بنمنعه
+        if (firstKind in NAV_KINDS) {
+            TomaLog.line("CMD", "nav-skip", "$firstKind | ${lines.take(40)}")
+        } else synchronized(seenCommands) {
             val prev = seenCommands[key]
             if (prev != null && now - prev < window) {
                 TomaLog.line("CMD", "dup", "$firstKind | ${now - prev}ms | window=$window | ${lines.take(40)}")
@@ -2026,6 +2029,8 @@ object LiveSession {
 
     /** الأفعال اللي مش بترجع: دي بس اللي بنمسك تكرارها عبر النوبات. */
     private val IRREVERSIBLE_KINDS = setOf("call", "sms", "alarm", "reminder", "notify")
+    /** أفعال تنقّل: مابتدخلش فحص التكرار أصلًا. */
+    private val NAV_KINDS = setOf("enter", "back", "home", "recents", "close_app")
     private const val DUP_SAME_TURN_MS = 4_000L
     private const val DUP_SIDE_EFFECT_MS = 15_000L
 
@@ -2145,6 +2150,7 @@ object LiveSession {
         tap <رقم العنصر> <اسمه> | long_press <رقم العنصر> <اسمه> | type <رقم أو -> <نص> | enter | scroll <up|down>
         swipe <x1> <y1> <x2> <y2> | drag <x1> <y1> <x2> <y2> | back | home | recents
         open_app <باكدج> | open_link <لينك> | alarm <ساعة> <دقيقة> <اسم> | timer <ثواني> <اسم>
+        back (رجوع) | home (الشاشة الرئيسية) | recents (التطبيقات الأخيرة) | close_app <باكدج> (خروج من التطبيق)
         reminder <نص> | call <رقم أو اسم> | sms <رقم> <نص> | toggle <wifi|bluetooth|brightness|torch>
         notify <عنوان> | <نص> | media <play|pause|next|prev> | done | fail <السبب>
         قواعد السرعة والدقة:

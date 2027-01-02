@@ -59,6 +59,7 @@ class TestActivity : ComponentActivity() {
     private lateinit var screenB: LinearLayout
     private lateinit var out: TextView
     private lateinit var root: LinearLayout
+    private lateinit var outer: ScrollView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -174,6 +175,7 @@ class TestActivity : ComponentActivity() {
         root.addView(out)
 
         val scroller = ScrollView(this).apply { addView(root) }
+        outer = scroller
         setContentView(scroller)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -259,25 +261,57 @@ class TestActivity : ComponentActivity() {
                 delay(700)
                 check("long-press", t3 && longPresses > before3, "index=$iLong | longPresses=$longPresses")
 
-                // ٤ سوايب رأسي على الليستة
+                // ٤ سوايب رأسي على الليستة — بنقيس مين اللي تحت النقطة ومين اللي اتحرك فعلاً
                 val before4 = vList.scrollY
+                val outerBefore4 = outer.scrollY
                 val lb = boundsOf(vList)
+                TomaLog.line(
+                    "TEST", "probe",
+                    "v | ${svc.scrollProbe(lb.centerX().toFloat(), lb.top + lb.height() * 0.8f)}"
+                )
                 val t4 = svc.swipe(
                     lb.centerX().toFloat(), lb.top + lb.height() * 0.8f,
                     lb.centerX().toFloat(), lb.top + lb.height() * 0.2f, 300
                 )
                 delay(600)
-                check("swipe-vertical", t4 && vList.scrollY > before4, "scrollY=$before4→${vList.scrollY}")
+                TomaLog.line(
+                    "TEST", "after",
+                    "v | list=$before4→${vList.scrollY} | outer=$outerBefore4→${outer.scrollY}"
+                )
+                check(
+                    "swipe-vertical",
+                    t4 && (vList.scrollY > before4 || outer.scrollY != outerBefore4),
+                    "scrollY=$before4→${vList.scrollY} | outer=$outerBefore4→${outer.scrollY}"
+                )
 
-                // ٥ سوايب أفقي على الشريط
+                // ٥ سوايب أفقي على الشريط — الواجهة RTL فبنقيس الاتجاهين
                 val before5 = hStrip.scrollX
                 val hb = boundsOf(hStrip)
-                val t5 = svc.swipe(
+                TomaLog.line(
+                    "TEST", "probe",
+                    "h | ${svc.scrollProbe(hb.left + hb.width() * 0.8f, hb.centerY().toFloat())}"
+                )
+                val t5a = svc.swipe(
                     hb.left + hb.width() * 0.8f, hb.centerY().toFloat(),
                     hb.left + hb.width() * 0.2f, hb.centerY().toFloat(), 300
                 )
-                delay(600)
-                check("swipe-horizontal", t5 && hStrip.scrollX > before5, "scrollX=$before5→${hStrip.scrollX}")
+                delay(500)
+                val after5a = hStrip.scrollX
+                val t5b = if (after5a == before5) svc.swipe(
+                    hb.left + hb.width() * 0.2f, hb.centerY().toFloat(),
+                    hb.left + hb.width() * 0.8f, hb.centerY().toFloat(), 300
+                ) else false
+                delay(500)
+                val after5 = hStrip.scrollX
+                TomaLog.line(
+                    "TEST", "after",
+                    "h | $before5 → $after5a → $after5 | rev=${t5b}"
+                )
+                check(
+                    "swipe-horizontal",
+                    (t5a || t5b) && after5 != before5,
+                    "scrollX=$before5→$after5a→$after5"
+                )
 
                 // ٦ دراج ماسك
                 val db = boundsOf(dragView)

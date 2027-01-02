@@ -63,8 +63,24 @@ object BubbleController {
     private var owner: OverlayOwner? = null
     private var lastTapAt = 0L
     private var permSticky = false
+    /** جستشر في الجو؟ إعادة تخطيط اللوحة أثناءه بتلغي الجستشر الطويل على سامسونج. */
+    @Volatile private var gestureDepth = 0
+    @Volatile private var gestureAt = 0L
     private var noticeText = ""
     private var noticeUntil = 0L
+
+    fun gestureStarted() {
+        gestureDepth += 1
+        gestureAt = System.currentTimeMillis()
+    }
+
+    fun gestureEnded() {
+        if (gestureDepth > 0) gestureDepth -= 1
+    }
+
+    /** بيعتبر فيه جستشر لو النداء الأخير لسه قريب — لو الـcallback ضاع ما نجمّدش اللوحة. */
+    private fun gestureBusy(): Boolean =
+        gestureDepth > 0 && System.currentTimeMillis() - gestureAt < 1500L
 
     /** ComposeView جوه overlay محتاج LifecycleOwner وSavedStateRegistry بنفسه. */
     private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
@@ -262,6 +278,18 @@ object BubbleController {
                     touchY = ev.rawY
                     moved = false
                     downAt = System.currentTimeMillis()
+                    // فيدباك عند لحظة ما الضغطة تبقى ضغط طويل — قبل كده مفيش أي علامة
+                    if (!heroMode) {
+                        holder.postDelayed({
+                            if (!moved && System.currentTimeMillis() - downAt >= 900) {
+                                runCatching {
+                                    holder.performHapticFeedback(
+                                        android.view.HapticFeedbackConstants.LONG_PRESS
+                                    )
+                                }
+                            }
+                        }, 900L)
+                    }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -287,7 +315,8 @@ object BubbleController {
                         TomaLog.line("BUBBLE", "moved", "x=${lp.x} | y=${lp.y}")
                     } else {
                         val held = System.currentTimeMillis() - downAt
-                        if (held > 600 && !heroMode) {
+                        // ٩٠٠ms: أي دوسة عادية أطول من ٦٠٠ms كانت بتتشال وتقفل الجلسة
+                        if (held > 900 && !heroMode) {
                             com.tamer.toma.voice.VoiceLoop.stop("الفقاعة اتشالت")
                             Prefs.setBubble(ctx, false)
                             hide(service)
@@ -298,7 +327,8 @@ object BubbleController {
                             val now = System.currentTimeMillis()
                             if (now - lastTapAt > 800) {
                                 lastTapAt = now
-                                com.tamer.toma.voice.VoiceLoop.toggle(ctx)
+                                // دوسة عادية بتفتح بس — مابتقفلش جلسة شغالة. القفل بالضغط الطويل
+                                com.tamer.toma.voice.VoiceLoop.startIfIdle(ctx)
                                 if (heroMode) {
                                     // فقاعة واحدة: بنصغّرها وبعدها التطبيق يروح ورا
                                     val home = android.content.Intent(android.content.Intent.ACTION_MAIN)
@@ -447,6 +477,8 @@ object BubbleController {
     private fun updatePanel(ctx: Context) {
         val p = panel ?: return
         if (permSticky) return
+        // جستشر في الجو: مفيش إعادة تخطيط للنافذة دلوقتي — التحديث بيستنى ما يخلص
+        if (gestureBusy()) return
         if (noticeText.isNotEmpty() && System.currentTimeMillis() < noticeUntil) {
             p.text = noticeText
             p.visibility = View.VISIBLE

@@ -143,6 +143,58 @@ class TomaAccessibilityService : AccessibilityService() {
         return out
     }
 
+    /**
+     * بيقول إيه اللي تحت نقطة معيّنة وهل بيسكرول فعلاً — عشان الاختبار يقيس الحقيقة
+     * بدل ما يقرا scrollY وهو بيشوف حاجة تانية.
+     */
+    fun scrollProbe(x: Float, y: Float): String {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return "no-root"
+        val first = findNodeAt(root, x.toInt(), y.toInt(), 0) ?: return "nothing-under"
+        var cur: AccessibilityNodeInfo? = first
+        var found: AccessibilityNodeInfo? = null
+        var depth = 0
+        while (depth < 8 && cur != null) {
+            val n = cur
+            if (n != null && runCatching { n.isScrollable }.getOrDefault(false)) {
+                found = n
+                break
+            }
+            cur = runCatching { n?.parent }.getOrNull()
+            depth += 1
+        }
+        val n = found ?: return "not-scrollable@(${x.toInt()},${y.toInt()})"
+        val cls = runCatching { n.className?.toString()?.substringAfterLast('.') }.getOrNull() ?: "?"
+        val acts = runCatching { n.actionList.map { it.id } }.getOrDefault(emptyList())
+        val fwd = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in acts
+        val back = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in acts
+        return "class=$cls | scroll-forward=$fwd | scroll-backward=$back"
+    }
+
+    /** باكدج اللانشر الافتراضي على الجهاز. */
+    fun launcherPackage(): String {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val r = runCatching {
+            packageManager.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull()
+        return r?.activityInfo?.packageName.orEmpty()
+    }
+
+    /** إحنا على الشاشة الرئيسية؟ ده إثبات أمر home. */
+    fun isLauncherForeground(): Boolean {
+        val p = currentPackage()
+        if (p.isEmpty() || p == "?") return false
+        val home = launcherPackage()
+        return (home.isNotEmpty() && p == home) || p.contains("launcher", true)
+    }
+
+    /** بصمة سريعة للشاشة: باكدج + رقم النافذة + عدد العناصر. */
+    fun screenFingerprint(): String {
+        val n = runCatching { lastElements.size }.getOrDefault(0)
+        return "${currentPackage()}#$windowSerial#$n"
+    }
+
+    fun windowSerialNow(): Long = windowSerial
+
     /** باكدج الشاشة اللي قدامنا دلوقتي — للّوج ولمعرفة النافذة بدقة. */
     fun currentPackage(): String {
         val rootPkg = runCatching { rootInActiveWindow?.packageName?.toString().orEmpty() }.getOrDefault("")
@@ -170,6 +222,30 @@ class TomaAccessibilityService : AccessibilityService() {
         return holdAt(el.bounds.centerX().toFloat(), el.bounds.centerY().toFloat(), 700L)
     }
 
+    /**
+     * كل جستشر بيمر من هنا: بنسجّل نتيجته (done/cancel) وبنقول للفقاعة تبطّل
+     * تحديث مكان اللوحة طول ما هو في الجو. إعادة تخطيط نافذة الأوفرلاي كل 60ms
+     * كانت بتلغي الجستشرات الطويلة على سامسونج.
+     */
+    private fun dispatch(gesture: GestureDescription, tag: String): Boolean {
+        val started = android.os.SystemClock.uptimeMillis()
+        val cb = object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                TomaLog.line("GEST", "done", "$tag | ${android.os.SystemClock.uptimeMillis() - started}ms")
+                runCatching { BubbleController.gestureEnded() }
+            }
+
+            override fun onCancelled(g: GestureDescription?) {
+                TomaLog.line("GEST", "cancel", "$tag | ${android.os.SystemClock.uptimeMillis() - started}ms")
+                runCatching { BubbleController.gestureEnded() }
+            }
+        }
+        runCatching { BubbleController.gestureStarted() }
+        val sent = runCatching { dispatchGesture(gesture, cb, null) }.getOrDefault(false)
+        if (!sent) runCatching { BubbleController.gestureEnded() }
+        return sent
+    }
+
     /** ضغطة ساكنة على إحداثيات — دي اللي بتتحسب long press. */
     fun holdAt(x: Float, y: Float, ms: Long): Boolean {
         // المؤشر بيطير بالتوازي — الضغطة نفسها مابتستناه
@@ -177,7 +253,7 @@ class TomaAccessibilityService : AccessibilityService() {
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, ms)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+        return dispatch(gesture, "long_press|${ms}ms")
     }
 
     /** سوايب/دراج من نقطة لنقطة بمدة محددة. المدة الطويلة = دراج ماسك. */
@@ -188,7 +264,7 @@ class TomaAccessibilityService : AccessibilityService() {
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, ms.coerceIn(50L, 3000L))
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+        return dispatch(gesture, "swipe|${ms}ms")
     }
 
     fun recents(): Boolean =
@@ -266,14 +342,21 @@ class TomaAccessibilityService : AccessibilityService() {
      * وإلا أول خانة في الشجرة. الرفض بس لما الشاشة مفيهاش أي خانة.
      */
     private fun resolveField(index: Int): AccessibilityNodeInfo? {
-        val el = if (index >= 0) lastElements.getOrNull(index) else null
         val root = runCatching { rootInActiveWindow }.getOrNull()
-        if (el != null && root != null) {
-            val byBounds = findNodeAt(root, el.bounds.centerX(), el.bounds.centerY(), 0)
-            if (byBounds != null && byBounds.isEditable) return byBounds
-            // خانة حوالين العنصر (زي شريط الكتابة في واتساب)
-            if (byBounds != null) findFirstEditable(byBounds, 0)?.let { return it }
+        // رقم عنصر محدد: يا هي خانة، يا فيها خانة جواها، يا بلاش.
+        // الرجوع لأول خانة في الشجرة هنا كان بيكتب في المكان الغلط.
+        if (index >= 0) {
+            val el = lastElements.getOrNull(index) ?: return null
+            if (root == null) return null
+            val byBounds = findNodeAt(root, el.bounds.centerX(), el.bounds.centerY(), 0) ?: return null
+            if (byBounds.isEditable) return byBounds
+            val inside = findFirstEditable(byBounds, 0)
+            if (inside == null) {
+                TomaLog.line("TYPE", "refuse-not-field", "index=$index | ${el.label.take(24)}")
+            }
+            return inside
         }
+        // من غير رقم: الخانة اللي عليها المؤشر، وبعدها أول خانة في الشاشة
         val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
         if (focused != null && focused.isEditable) return focused
         return if (root != null) findFirstEditable(root, 0) else null
@@ -294,7 +377,7 @@ class TomaAccessibilityService : AccessibilityService() {
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 60)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+        return dispatch(gesture, "tap")
     }
 
     /** سكرول: "down" ينزل في الصفحة، "up" يطلع. */
@@ -316,8 +399,9 @@ class TomaAccessibilityService : AccessibilityService() {
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, 300)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return runCatching { dispatchGesture(gesture, null, null) }.getOrDefault(false)
+        return dispatch(gesture, "scroll|$direction")
     }
+
 
     /**
      * كتابة نص في خانة: ACTION_SET_TEXT الأول، ولو الخانة رفضت → تركيز + حافظة + لصق.
@@ -466,36 +550,72 @@ class TomaAccessibilityService : AccessibilityService() {
         return runCatching { startActivity(main); true }.getOrDefault(false)
     }
 
-    /** حروف صغيرة، وبعدين اسم التطبيق. بيرجّع الباكدج الحقيقي أو null. */
+    /**
+     * بنطابق اللي الموديل رجّعه على فهرس التطبيقات قبل ما نفتح.
+     * الفهرس هو الحقيقة، وإملاء الموديل لأ: باكدج بحرف صغير أو ناقص كان بيوقف الفتح
+     * والتطبيق قدامه على الشاشة.
+     */
     private fun resolvePackage(raw: String): String? {
-        val installed = runCatching {
-            packageManager.queryIntentActivities(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-            ).map { it.activityInfo.packageName }.distinct()
-        }.getOrDefault(emptyList())
-        if (installed.isEmpty()) return null
+        val apps = installedApps()
+        if (apps.isEmpty()) return null
         val lower = raw.lowercase()
-        installed.firstOrNull { it.lowercase() == lower }?.let { return it }
-        // باكدج ناقص/زيادة: البادئة كفاية لو الشكل شكل باكدج
-        if (raw.contains('.') && !raw.contains(' ')) {
-            installed.firstOrNull { it.lowercase().startsWith(lower) }?.let { return it }
-            installed.firstOrNull { lower.startsWith(it.lowercase()) }?.let { return it }
+        val norm = normalize(raw)
+
+        fun hit(pkg: String, how: String): String {
+            TomaLog.line("APPS", "resolved", "from=$raw | to=$pkg | how=$how")
+            return pkg
         }
-        // آخر حل: اسم التطبيق زي ما هو مكتوب على الجهاز
-        val want = labelKey(raw)
-        if (want.length >= 3) {
-            installed.firstOrNull { pkg ->
-                val l = labelKey(
-                    runCatching {
-                        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-                    }.getOrDefault("")
-                )
-                l.isNotEmpty() && (l == want || l.startsWith(want))
-            }?.let { return it }
-        }
+
+        // ١) زي ما هو
+        apps.firstOrNull { it.first == raw }?.let { return hit(it.first, "exact") }
+        // ٢) حروف صغيرة
+        apps.firstOrNull { it.first.lowercase() == lower }?.let { return hit(it.first, "case") }
+        // ٣) من غير نقط وشرطات
+        apps.firstOrNull { normalize(it.first) == norm }?.let { return hit(it.first, "norm") }
+        // ٤) اسم التطبيق (عربي أو إنجليزي) — الموديل ممكن يرجّع اسم بدل باكدج
+        val byLabel = apps.firstOrNull { normalize(it.second) == norm }
+            ?: apps.firstOrNull { it.second.isNotBlank() && norm.length >= 3 && normalize(it.second).startsWith(norm) }
+        byLabel?.let { return hit(it.first, "label") }
+        // ٥) الأقرب: باكدج ناقص أو زيادة حرفين
+        val near = apps
+            .map { it to edit(normalize(it.first), norm) }
+            .filter { (_, d) -> d in 1..3 && norm.length >= 8 }
+            .minByOrNull { (_, d) -> d }
+        near?.let { return hit(it.first.first, "near${it.second}") }
         return null
     }
 
-    private fun labelKey(s: String): String =
-        s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "").trim()
+    /** فهرس التطبيقات زي ما هو، ولو فاضي بنمسحه على طول. */
+    private fun installedApps(): List<Pair<String, String>> {
+        val idx = runCatching { com.tamer.toma.data.AppIndex.cached(this) }.getOrDefault(emptyList())
+        val list = if (idx.isNotEmpty()) idx
+        else runCatching { com.tamer.toma.data.AppIndex.all(packageManager) }.getOrDefault(emptyList())
+        if (list.isNotEmpty()) return list.map { it.pkg to it.label }
+        // آخر أمان: أسماء الباكدجات من غير أسماء
+        return runCatching {
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).map { it.activityInfo.packageName to "" }.distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun normalize(s: String): String =
+        s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+
+    private fun edit(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            }
+            prev = cur
+        }
+        return prev[b.length]
+    }
 }
