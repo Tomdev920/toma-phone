@@ -234,6 +234,8 @@ object AgentLoop {
     /** نتيجة آخر أمر: نجح؟ ونوعه — الادّعاء بيتحاسب على الفعل نفسه مش على النوبة. */
     @Volatile var lastRunOk: Boolean = false
     @Volatile var lastRunKind: String = ""
+    /** آخر نص اتكتب — إثبات الإرسال بيدوّر عليه */
+    @Volatile private var typedSoFar: String = ""
 
     suspend fun runLines(
         ctx: Context,
@@ -413,14 +415,20 @@ object AgentLoop {
             }
             "type" -> {
                 if (cmd.text.isEmpty()) return "مفيش نص أكتبه"
+                typedSoFar = cmd.text
                 if (!s.typeInto(cmd.index, cmd.text)) "مفيش خانة كتابة على الشاشة" else null
             }
             "clear" -> {
                 // تفريغ الخانة: ACTION_SET_TEXT فاضي، وبعدها تحديد الكل ومسح
                 if (!s.clearText(cmd.index)) "مقدرتش أفرّغ خانة الكتابة" else null
             }
-            // الزرار الظاهر الأول، وEnter fallback
-            "enter" -> if (!s.pressSendOrSearch()) "مفيش زرار إرسال أو بحث في الخانة" else null
+            // الزرار الظاهر الأول، وEnter fallback، وبعدها إثبات من الشاشة
+            "enter" -> {
+                val typed = typedSoFar
+                val err = if (typed.isNotBlank()) s.sendAndProve(typed, firstRouteWasButton = true)
+                else if (!s.pressSendOrSearch()) "مفيش زرار إرسال أو بحث في الخانة" else null
+                err
+            }
             "home" -> {
                 val before = s.currentPackage()
                 if (!s.goHome()) "زر الهوم فشل" else {

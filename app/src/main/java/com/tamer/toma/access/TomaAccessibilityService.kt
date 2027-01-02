@@ -516,6 +516,52 @@ class TomaAccessibilityService : AccessibilityService() {
         return imeEnter()
     }
 
+    /**
+     * إرسال بإثبات: بنبعت، وبعدين نقرا الشاشة.
+     * الخانة لسه فيها النص → مابعتش، نجرب طريق تاني مرة واحدة.
+     * الخانة فضيت والنص بقى في القايمة → اتبعت.
+     * غير كده → فشل. الدوسة اللي رجعت ok مش دليل.
+     */
+    fun sendAndProve(text: String, firstRouteWasButton: Boolean): String? {
+        val want = text.trim()
+        if (want.isEmpty()) return null
+        pressSendOrSearch()
+        Thread.sleep(650)
+        if (composerStillHas(want)) {
+            TomaLog.line("SEND", "retry", "النص لسه في الخانة — طريق تاني")
+            if (firstRouteWasButton) imeEnter() else tapSendByPosition()
+            Thread.sleep(700)
+            if (composerStillHas(want)) {
+                TomaLog.line("SEND", "failed", "النص لسه في الخانة بعد محاولتين")
+                return "الرسالة مابعتتش — النص لسه في خانة الكتابة"
+            }
+        }
+        val inList = runCatching { dumpScreen() }.getOrDefault(emptyList())
+            .any { e -> e.text.contains(want, ignoreCase = true) && !e.editable }
+        if (inList) {
+            TomaLog.line("SEND", "proved", "الخانة فضيت والنص في القايمة")
+            return null
+        }
+        TomaLog.line("SEND", "unproven", "الخانة فضيت بس النص مش في القايمة")
+        return "مش متأكد إن الرسالة اتبعتت — مش شايفها في المحادثة"
+    }
+
+    /** الخانة لسه فيها النص؟ */
+    private fun composerStillHas(text: String): Boolean {
+        val els = runCatching { dumpScreen() }.getOrDefault(emptyList())
+        val fields = els.filter { it.editable || looksLikeInputHint("${it.text} ${it.hint}") }
+        return fields.any { it.text.contains(text, ignoreCase = true) }
+    }
+
+    private fun tapSendByPosition(): Boolean {
+        val els = runCatching { dumpScreen() }.getOrDefault(emptyList())
+        val dm = resources.displayMetrics
+        val bottom = els.filter { e ->
+            e.clickable && e.bounds.centerY() > dm.heightPixels * 0.7f && e.bounds.width() < dm.widthPixels * 0.4f
+        }.maxByOrNull { it.bounds.centerX() } ?: return false
+        return tapAt(bottom.bounds.centerX().toFloat(), bottom.bounds.centerY().toFloat())
+    }
+
     fun imeEnter(): Boolean {
         val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
         val imeAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
