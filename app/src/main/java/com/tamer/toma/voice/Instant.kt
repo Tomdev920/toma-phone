@@ -361,6 +361,12 @@ object Instant {
                     ?.first
             }
         if (exact != null) return Hit("app", exact.pkg, "فتحت ${exact.label}")
+        // الاسم ممكن يكون جوه جملة أطول: «افتح لي أمازون» / «شغل تطبيق أمازون»
+        val inside = apps.firstOrNull { a ->
+            val l = norm(a.label)
+            l.length >= 3 && (target.contains(l) || names.any { it.length >= 3 && target.contains(it) })
+        }
+        if (inside != null) return Hit("app", inside.pkg, "فتحت ${inside.label}")
         TomaLog.line(
             "INSTANT", "app-miss",
             "target=$target | names=${names.joinToString(",")} | apps=${apps.size}"
