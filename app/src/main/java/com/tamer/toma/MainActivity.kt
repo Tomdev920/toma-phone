@@ -147,7 +147,15 @@ class MainActivity : ComponentActivity() {
         }
         if (Prefs.bubbleOn(this)) {
             TomaAccessibilityService.instance?.let {
-                runCatching { com.tamer.toma.access.BubbleController.setHero(it, true) }
+                runCatching {
+                    if (settingsVisible.value) {
+                        // الإعدادات قدام: مفيش فقاعة بطل فوق الصفحة
+                        com.tamer.toma.access.BubbleController.setVisible(it, false)
+                    } else {
+                        com.tamer.toma.access.BubbleController.setVisible(it, true)
+                        com.tamer.toma.access.BubbleController.setHero(it, true)
+                    }
+                }
             }
         }
     }
@@ -156,7 +164,10 @@ class MainActivity : ComponentActivity() {
         // شبكة أمان: لو onPause اتأخر أو اتخطى، الفقاعة ترجع برضه
         if (Prefs.bubbleOn(this) && !isFinishing) {
             TomaAccessibilityService.instance?.let {
-                runCatching { com.tamer.toma.access.BubbleController.setHero(it, false) }
+                runCatching {
+                    com.tamer.toma.access.BubbleController.setHero(it, false)
+                    com.tamer.toma.access.BubbleController.setVisible(it, true)
+                }
             }
         }
         super.onStop()
@@ -166,7 +177,10 @@ class MainActivity : ComponentActivity() {
         // التطبيق راح ورا: الفقاعة العايمة بترجع زي ما كانت
         if (Prefs.bubbleOn(this)) {
             TomaAccessibilityService.instance?.let {
-                runCatching { com.tamer.toma.access.BubbleController.setHero(it, false) }
+                runCatching {
+                    com.tamer.toma.access.BubbleController.setHero(it, false)
+                    com.tamer.toma.access.BubbleController.setVisible(it, true)
+                }
             }
         }
         super.onPause()
@@ -174,6 +188,9 @@ class MainActivity : ComponentActivity() {
 }
 
 private val a11yTick = mutableStateOf(0)
+
+/** الشاشة اللي قدام دلوقتي: الرئيسية ولا الإعدادات. الفقاعة البطل للرئيسية بس. */
+private val settingsVisible = mutableStateOf(false)
 
 /**
  * الشاشة الرئيسية الجديدة (تصميم تومة) والإعدادات ورا زر «الإعدادات».
@@ -207,6 +224,22 @@ private fun TomaRoot() {
     }
 
     BackHandler(enabled = showSettings) { showSettings = false }
+
+    // الفقاعة البطل بتخص الشاشة الرئيسية بس. الإعدادات مفتوحة = الفقاعة تختفي،
+    // وأول ما يرجع للرئيسية ترجع بحجم البطل — نفس النافذة، تغيير حالة بس.
+    LaunchedEffect(showSettings) {
+        settingsVisible.value = showSettings
+        val svc = TomaAccessibilityService.instance ?: return@LaunchedEffect
+        if (!Prefs.bubbleOn(ctx)) return@LaunchedEffect
+        runCatching {
+            if (showSettings) {
+                com.tamer.toma.access.BubbleController.setVisible(svc, false)
+            } else {
+                com.tamer.toma.access.BubbleController.setVisible(svc, true)
+                com.tamer.toma.access.BubbleController.setHero(svc, true)
+            }
+        }
+    }
 
     // دخول الإعدادات: سلايد قصير + فيد. والرجوع عكسها بالظبط، مش قطع
     AnimatedContent(
