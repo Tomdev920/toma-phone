@@ -363,6 +363,13 @@ object LiveSession {
     @Volatile private var claimRejectedThisTurn = false
     /** كام أداة ورا بعض في نفس الهدف — سقف للأوامر الطويلة. */
     @Volatile private var continueStreak = 0
+    /** set-of-mark: صورة مرقّمة إنقاذية. حد أقصى صورة كل ٣ خطوات، وممنوعة وقت الإعادة. */
+    @Volatile private var lastShotStep = -99
+    @Volatile private var stepCount = 0
+    @Volatile private var tapFailsOnScreen = 0
+    @Volatile private var lastShotSig = ""
+    /** شاشات اتحلّت بالصورة: المرة الجاية الشجرة لوحدها تكفي. */
+    private val solvedByImage = HashSet<String>()
     private val MAX_CONTINUE = 10
 
     private val CLAIM_WORDS = listOf(
@@ -383,6 +390,71 @@ object LiveSession {
     private fun looksLikeClaim(t: String): Boolean {
         val low = t.lowercase()
         return CLAIM_WORDS.any { low.contains(it) }
+    }
+
+    /**
+     * صورة مرقّمة للشاشة — إنقاذ بس، ومحكومة بخمس قواعد:
+     * الشجرة الأول، أربع حالات بس، ممنوع في الإعادة، صورة كل ٣ خطوات كحد أقصى،
+     * والشاشة اللي اتحلّت بالصورة بتتسجل عشان الشجرة تكفي بعد كده.
+     */
+    /** فشل دوس بالاسم: اتنين على نفس الشاشة = الصورة المرقّمة بقت مسموحة. */
+    fun noteTapFailure(pkg: String) {
+        tapFailsOnScreen += 1
+        TomaLog.line("SOM", "tap-fail", "pkg=$pkg | fails=$tapFailsOnScreen")
+        if (tapFailsOnScreen >= 2) {
+            tapFailsOnScreen = 0
+            maybeSendNumberedShot("tap-failed-twice")
+        }
+    }
+
+    fun maybeSendNumberedShot(reason: String) {
+        val ctx = appCtx ?: return
+        val svc = com.tamer.toma.access.TomaAccessibilityService.instance ?: return
+        val sig = runCatching { svc.screenFingerprint() }.getOrDefault("")
+        if (sig.isNotEmpty() && solvedByImage.contains(sig)) {
+            TomaLog.line("SOM", "skip-solved", "sig=$sig")
+            return
+        }
+        stepCount += 1
+        if (stepCount - lastShotStep < 3) {
+            TomaLog.line("SOM", "skip-rate", "step=$stepCount | last=$lastShotStep")
+            return
+        }
+        val shot = runCatching { svc.takeScreenBitmap() }.getOrNull()
+        if (shot == null) {
+            TomaLog.line("SOM", "no-shot", "reason=$reason")
+            return
+        }
+        val els = runCatching { svc.dumpScreen() }.getOrDefault(emptyList())
+        val marked = runCatching {
+            com.tamer.toma.access.NumberedShot.mark(shot, els, sig)
+        }.getOrNull() ?: return
+        if (marked.byNumber.isEmpty()) {
+            TomaLog.line("SOM", "no-marks", "reason=$reason")
+            return
+        }
+        lastShotStep = stepCount
+        lastShotSig = sig
+        val ok = sendImage(marked.bitmap)
+        TomaLog.line("SOM", "sent", "reason=$reason | marks=${marked.byNumber.size} | ok=$ok | sig=$sig")
+    }
+
+    /** بيبعت الصورة للجلسة. لو الشكل مش مدعوم بيتسجل وبنكمل بالشجرة. */
+    private fun sendImage(bmp: android.graphics.Bitmap): Boolean {
+        val ws = webSocket ?: return false
+        return runCatching {
+            val bos = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos)
+            val b64 = android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
+            val blob = JSONObject().put("mimeType", "image/jpeg").put("data", b64)
+            val frame = JSONObject().put(
+                "realtimeInput",
+                JSONObject().put("mediaChunks", JSONArray().put(blob))
+            )
+            ws.send(frame.toString())
+            true
+        }.onFailure { TomaLog.line("SOM", "send-fail", "${it.javaClass.simpleName}: ${it.message ?: ""}".take(80)) }
+            .getOrDefault(false)
     }
 
     /** وضع صامت: مبنشغّلش صوت الرد، بنقرا النص من outputTranscription. */

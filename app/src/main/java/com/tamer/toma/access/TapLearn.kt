@@ -155,6 +155,8 @@ object TapLearn {
 
         // مكان غلط: نرجع وندوس على الاسم — مرة واحدة
         TomaLog.line("LEARN", "tap-choice", "pkg=$pkg | kind=image | ok=false | self-correct")
+        // فشل تاني على نفس الشاشة: صورة مرقّمة بقت مسموحة (إنقاذ بس)
+        com.tamer.toma.live.LiveSession.noteTapFailure(pkg)
         svc.goBack()
         svc.awaitAfterAction(SystemClock.uptimeMillis(), 250, 90, 700)
         val back = svc.dumpScreen()
@@ -171,6 +173,7 @@ object TapLearn {
         val ok = hasInput(again) || sawLabel(again, label)
         TomaLog.line("LEARN", "tap-choice", "pkg=$pkg | kind=${retry.kind} | ok=$ok | retry")
         remember(ctx, pkg, elements, retry.kind, ok = ok)
+        if (!ok) com.tamer.toma.live.LiveSession.noteTapFailure(pkg)
         return if (ok) null else "جرّبت الصورة والاسم — لسه مش شايف إن «$label» اتفتح"
     }
 }
