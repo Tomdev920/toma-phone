@@ -486,23 +486,32 @@ object BubbleController {
             silentMs = silentMs
         )
         val heardLine = st.heard.trim()
+        // الرد نص (وضع TEXT): لازم يظهر على الفقاعة نفسها، مش جوه التطبيق بس
+        val sayLine = st.lastSay.trim()
         val showHeard = heardLine.isNotBlank()
         val active = live || st.listening || st.busy || com.tamer.toma.voice.VoiceController.isSpeaking()
-        if (label.isBlank() && !showHeard) {
+        if (label.isBlank() && !showHeard && sayLine.isBlank()) {
             if (p.visibility != View.GONE) p.visibility = View.GONE
             return
         }
         // الشريط بيفضل ظاهر طول ما فيه جلسة شغالة، وبيختفي بعد 6 ثواني من آخر تحديث لو مفيش
-        if (!active && System.currentTimeMillis() - panelShownAt > 6000L) {
+        // الرد بيفضل مقروء أطول من سطر الحالة — ويتشال أول ما يبدأ أمر جديد
+        val keepMs = if (sayLine.isNotBlank()) 15_000L else 6_000L
+        if (!active && System.currentTimeMillis() - panelShownAt > keepMs) {
             p.visibility = View.GONE
             return
         }
         if (active) panelShownAt = System.currentTimeMillis()
 
+        // الحالة الأول، وبعدها الرد نفسه (٣ سطور كحد أقصى)، واللي سمعه سطر ثانوي
         val text = buildString {
             if (label.isNotBlank()) append(label)
-            if (showHeard) {
+            if (sayLine.isNotBlank()) {
                 if (label.isNotBlank()) append(" • ")
+                append(sayLine.take(180))
+            }
+            if (showHeard) {
+                if (isNotEmpty()) append(" • ")
                 append("«").append(heardLine.take(40)).append("»")
             }
         }
