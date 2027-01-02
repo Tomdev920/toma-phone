@@ -83,7 +83,7 @@ object TapLearn {
     }
 
     /** ترتيب المحاولة: اللي اتعلمناه الأول، وبعدها الاسم، وبعدها الصف، والصورة آخر حل. */
-    fun choose(ctx: Context, elements: List<UiElement>, index: Int, label: String): Pick {
+    fun choose(ctx: Context, elements: List<UiElement>, index: Int, label: String): Pick? {
         val pkg = runCatching { TomaAccessibilityService.instance?.currentPackage().orEmpty() }.getOrDefault("")
         val learnedKind = learned(ctx, pkg, elements)
         val chosen = elements.getOrNull(index)
@@ -100,11 +100,16 @@ object TapLearn {
             }
             name?.let { add(Pick(it.index, "name", labelOf(it))) }
             row?.let { add(Pick(it.index, "row", labelOf(it))) }
-            chosen?.let { add(Pick(it.index, if (isImage(it)) "image" else "row", labelOf(it))) }
-            image?.let { add(Pick(it.index, "image", labelOf(it))) }
+            // الاسم هو الحقيقة: الرقم اللي الموديل بعته مجرد تلميح.
+            // لو الاسم على الشاشة، ممنوع ندوس على رقمه القديم أو على صورة عشوائية
+            if (label.isBlank()) {
+                chosen?.let { add(Pick(it.index, if (isImage(it)) "image" else "row", labelOf(it))) }
+                image?.let { add(Pick(it.index, "image", labelOf(it))) }
+            }
         }
+        if (label.isNotBlank() && name == null && row == null) return null
         return ordered.firstOrNull { it.index >= 0 }
-            ?: Pick(index, "image", label)
+            ?: if (label.isBlank()) Pick(index, "image", label) else null
     }
 
     /** فيه خانة كتابة على الشاشة؟ (دليل إننا جوّه محادثة/محرر) */
@@ -126,6 +131,7 @@ object TapLearn {
     ): String? {
         val pkg = runCatching { svc.currentPackage() }.getOrDefault("")
         val pick = choose(ctx, elements, index, label)
+            ?: return "«${label}» مش على الشاشة دلوقتي — مافيش دوسة"
         val started = SystemClock.uptimeMillis()
         if (!svc.tapElement(pick.index)) return "مقدرتش أضغط على «${pick.label.ifBlank { label }}»"
         TomaLog.line("LEARN", "tap-choice", "pkg=$pkg | kind=${pick.kind} | ok=pending | ${pick.label.take(24)}")
