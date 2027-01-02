@@ -80,10 +80,13 @@ object AppIndex {
     fun all(pm: PackageManager): List<App> {
         val now = System.currentTimeMillis()
         val cached = cache
-        if (cached != null && now - cacheAt < 5 * 60_000L) return cached
+        // قايمة فاضية مش إجابة: كانت بتتخزن ٥ دقايق وبتخلي مطابقة الباكدج تفشل بعدها
+        if (cached != null && cached.isNotEmpty() && now - cacheAt < 5 * 60_000L) return cached
         val unique = scan(pm)
-        cache = unique
-        cacheAt = now
+        if (unique.isNotEmpty()) {
+            cache = unique
+            cacheAt = now
+        }
         TomaLog.line("APPS", "index", "count=${unique.size}")
         return unique
     }
