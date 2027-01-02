@@ -11,40 +11,38 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
-import kotlin.math.roundToInt
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tamer.toma.data.TomaLog
+import kotlin.math.roundToInt
 
 /**
  * السلايدر الفخم المشترك: تراك غامق وكبسولة بيضا بتتزحلق بسبرينج لمكان الاختيار.
- * مستخدم في الشاشة الرئيسية (وضع التحكم) وفي الإعدادات (اللغة، الصوت، يرد على النداء).
  *
- * الكبسولة في نطاق LTR صريح: ٠ = الحافة الشمال، وعرض الخانة = الحافة اليمين.
- * والصف بتاع النصوص في RTL، فالعنصر الأول بيظهر على اليمين — عشان كده
- * مكان الكبسولة = (آخر عنصر − الاختيار) × عرض الخانة. ده اللي كان بيكسر الشريط قبل كده:
- * الـBox كان بيحط الأبناء عند بداية RTL (اليمين) وبعدين الكود كان بيزوّد نص العرض فوقهم.
+ * مفيش أي حساب اتجاه هنا خالص: كل خانة بتقول مكانها وعرضها المقاسين فعليًا
+ * (positionInRoot ناقص أصل التراك)، والكبسولة بتتحط على المستطيل المقاس للخانة المختارة.
+ * فالنتيجة صح على أول فريم ومن غير أنيميشن، وصح بعد أي تغيير لغة بيغيّر عرض النصوص،
+ * ومستحيل تتقلب لأن مفيش (n-1-i) ولا ضرب في maxWidth ولا اعتماد على LayoutDirection.
  */
 @Composable
 fun TomaSegmented(
@@ -60,22 +58,15 @@ fun TomaSegmented(
 ) {
     val n = options.size.coerceAtLeast(1)
     val index = selected.coerceIn(0, n - 1)
-    // العنصر الأول (٠) على اليمين في RTL وعلى الشمال في LTR.
-    // الكبسولة بتتحسب بإحداثيات LTR (٠ = شمال)، فالخانة = (آخر − الاختيار) في RTL، والاختيار في LTR.
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val slot = SegMath.slot(index, n, rtl).toFloat()
-    val slide by animateFloatAsState(
-        targetValue = slot,
-        animationSpec = spring(
-            dampingRatio = 0.82f,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "segmented"
-    )
-    // العرض والموضع بيتقاسوا من عرض التراك بالبكسل: مفيش ضرب نسبة متحركة في عرض،
-    // ومفيش اعتماد على maxWidth — فالكبسولة صح من أول رسم حتى قبل أي أنيميشن.
-    var trackPx by remember { mutableIntStateOf(0) }
+    val slotRects = remember { mutableStateMapOf<Int, Rect>() }
+    var trackOrigin = remember { Offset.Zero }
     val density = LocalDensity.current
+
+    val rect = slotRects[index] ?: Rect.Zero
+    val left by animateFloatAsState(rect.left, spring(0.85f, Spring.StiffnessMediumLow), label = "segLeft")
+    val top by animateFloatAsState(rect.top, spring(0.85f, Spring.StiffnessMediumLow), label = "segTop")
+    val width by animateFloatAsState(rect.width, spring(0.85f, Spring.StiffnessMediumLow), label = "segW")
+    val height by animateFloatAsState(rect.height, spring(0.85f, Spring.StiffnessMediumLow), label = "segH")
 
     Box(
         modifier
@@ -83,20 +74,17 @@ fun TomaSegmented(
             .clip(RoundedCornerShape(50))
             .background(track)
             .padding(6.dp)
-            .onSizeChanged { trackPx = it.width }
+            .onGloballyPositioned { trackOrigin = it.positionInRoot() }
     ) {
-        val (leftPx, cell) = SegMath.capsule(trackPx, n, index, rtl)
-        if (cell > 0) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Box(
-                    Modifier
-                        .offset { IntOffset((leftPx + (cell * (slide - slot))).roundToInt(), 0) }
-                        .width(with(density) { cell.toDp() })
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(capsule)
-                )
-            }
+        if (rect.width > 0f) {
+            Box(
+                Modifier
+                    .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                    .width(with(density) { width.toDp() })
+                    .height(with(density) { height.toDp() })
+                    .clip(RoundedCornerShape(50))
+                    .background(capsule)
+            )
         }
         Row(Modifier.fillMaxWidth()) {
             options.forEachIndexed { i, label ->
@@ -106,7 +94,27 @@ fun TomaSegmented(
                     fontFamily = fontFamily,
                     labelOn = labelOn,
                     labelOff = labelOff,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            val o = coords.positionInRoot()
+                            val r = Rect(
+                                (o.x - trackOrigin.x),
+                                (o.y - trackOrigin.y),
+                                (o.x - trackOrigin.x) + coords.size.width,
+                                (o.y - trackOrigin.y) + coords.size.height
+                            )
+                            if (slotRects[i] != r) {
+                                slotRects[i] = r
+                                if (i == index) {
+                                    TomaLog.line(
+                                        "SEG", "rect",
+                                        "n=$n | sel=$index | l=${r.left.roundToInt()} " +
+                                            "| w=${r.width.roundToInt()} | h=${r.height.roundToInt()}"
+                                    )
+                                }
+                            }
+                        }
                 ) { onSelect(i) }
             }
         }
@@ -136,11 +144,6 @@ private fun SegmentItem(
             .clickable(interactionSource = interaction, indication = null, onClick = onTap),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            label,
-            color = color,
-            fontSize = 15.sp,
-            fontFamily = fontFamily
-        )
+        Text(label, color = color, fontSize = 15.sp, fontFamily = fontFamily)
     }
 }
