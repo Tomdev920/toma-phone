@@ -52,6 +52,8 @@ object LiveSession {
     // أقل قمة تتحسب كلام. تحته = سكوت. مش بوابة: الصوت بيتبعت دايمًا، دي للمعلومة بس.
     private const val SILENCE_PEAK = 600
     private const val STREAM_END_SILENCE_MS = 500L
+    // كام فريم متتالي فوق حد الصوت قبل ما نعتبره كلام (الفريم ~100ms)
+    private const val SPEECH_FRAMES_MIN = 3
     /** تحت الرقم ده الفريم سكوت مش كلام. */
     /** أقصى عمر للجلسة قبل تدوير هادي. */
     private const val ROTATE_MS = 45_000L
@@ -546,6 +548,9 @@ object LiveSession {
             // إن الكلام خلص فورًا (audioStreamEnd) بدل ما نستنى سكوته هو. هو الفالبك أب لو إحنا غلطنا.
             var lastVoiceAt = 0L
             var streamEndSent = false
+            // كلام حقيقي اتشاف في الدور ده؟ (فريمات متتالية فوق الحد — البوب الواحد مش كلام)
+            var speechRun = 0
+            var utteranceSpoke = false
             while (isActive && active.get()) {
                 if (!ready) {
                     // لسه مستنيين setupComplete — مش بنبعت حاجة قبلها ومش بنعدّ
@@ -664,19 +669,36 @@ object LiveSession {
                         energySeen = true
                         if (peak > armedPeak) armedPeak = peak
                         sentBytes += n.toLong()
-                        // هدوء 500ms بعد كلام = نهاية الدور من عندنا
+                        // هدوء 500ms بعد كلام حقيقي = نهاية الدور من عندنا.
+                        // ممنوع يتبعت قبل ما يكون فيه كلام اتشاف فعلًا: صوته الأول قبل ما يتكلم
+                        // كان بيقفل الدور فورًا والسيرفر ما بيردّش خالص.
                         if (peak > SILENCE_PEAK) {
+                            speechRun += 1
                             lastVoiceAt = now
-                            streamEndSent = false
-                        } else if (!streamEndSent && lastVoiceAt > 0 && now - lastVoiceAt >= STREAM_END_SILENCE_MS) {
-                            streamEndSent = true
-                            val se = JSONObject()
-                                .put("realtimeInput", JSONObject().put("audioStreamEnd", true))
-                            if (send(se)) {
+                            if (speechRun >= SPEECH_FRAMES_MIN) {
+                                utteranceSpoke = true
+                                streamEndSent = false
+                            }
+                        } else {
+                            speechRun = 0
+                            if (!streamEndSent && lastVoiceAt > 0 &&
+                                now - lastVoiceAt >= STREAM_END_SILENCE_MS
+                            ) {
+                                val afterSpeech = utteranceSpoke
                                 TomaLog.line(
                                     "LIVE", "stream-end",
-                                    "silence=${now - lastVoiceAt}ms | peak=$peak"
+                                    "silence=${now - lastVoiceAt}ms | peak=$peak | after-speech=$afterSpeech"
                                 )
+                                if (afterSpeech) {
+                                    streamEndSent = true
+                                    utteranceSpoke = false
+                                    val se = JSONObject()
+                                        .put("realtimeInput", JSONObject().put("audioStreamEnd", true))
+                                    send(se)
+                                } else {
+                                    // مفيش كلام: مش بنبعت حاجة، وبنسيب الدور للسيرفر
+                                    lastVoiceAt = 0L
+                                }
                             }
                         }
                         val n2 = SystemClock.elapsedRealtime()

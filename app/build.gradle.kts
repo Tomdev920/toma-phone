@@ -13,8 +13,8 @@ android {
     minSdk = 30
     targetSdk = 36
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    versionCode = 90
-    versionName = "0.21.2"
+    versionCode = 91
+    versionName = "0.21.3"
     resourceConfigurations += listOf("ar", "en")
     // أندرويد فقط: arm64 + armv7. مفيش x86 عشان حجم الـAPK.
     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -73,6 +73,7 @@ dependencies {
   // OCR على الجهاز: PaddleOCR PP-OCRv5 (det + عربي) على ONNX Runtime
   implementation("com.microsoft.onnxruntime:onnxruntime-mobile:1.18.0")
   debugImplementation(libs.androidx.compose.ui.tooling.preview)
+  testImplementation(libs.junit)
   androidTestImplementation("androidx.test.ext:junit:1.2.1")
   androidTestImplementation("androidx.test:runner:1.6.2")
   androidTestImplementation("androidx.test:core:1.6.1")

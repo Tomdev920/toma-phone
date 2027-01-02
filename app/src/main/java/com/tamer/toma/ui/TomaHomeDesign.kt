@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -75,6 +77,7 @@ fun TomaHomeScreen(
     amp: Float,
     fullControl: Boolean,
     onBubbleTap: () -> Unit,
+    onBubbleCenter: (Float, Float) -> Unit,
     onLeave: () -> Unit,
     onModeChange: (Boolean) -> Unit,
     onSettings: () -> Unit,
@@ -91,7 +94,7 @@ fun TomaHomeScreen(
                 modifier = Modifier.clickable { onSettings() })
         }
         Spacer(Modifier.weight(1f))
-        HeroBubble(mood, amp, onBubbleTap, onLeave)
+        HeroBubble(mood, amp, onBubbleTap, onBubbleCenter, onLeave)
         Spacer(Modifier.height(28.dp))
         Text("قل مثلًا", color = TomaDesign.Soft, fontSize = 14.sp,
             fontFamily = TomaDesign.Body)
@@ -108,7 +111,13 @@ fun TomaHomeScreen(
  * عشان تبان فقاعة واحدة طالعة من التطبيق مش فقاعتين.
  */
 @Composable
-private fun HeroBubble(mood: TomaMood, amp: Float, onTap: () -> Unit, onLeave: () -> Unit) {
+private fun HeroBubble(
+    mood: TomaMood,
+    amp: Float,
+    onTap: () -> Unit,
+    onCenter: (Float, Float) -> Unit,
+    onLeave: () -> Unit,
+) {
     val k = 2.6f
     val baseDensity = LocalDensity.current
     val interaction = remember { MutableInteractionSource() }
@@ -130,6 +139,16 @@ private fun HeroBubble(mood: TomaMood, amp: Float, onTap: () -> Unit, onLeave: (
                     onLeave()
                     scale.snapTo(1f)
                 }
+            }
+            .onGloballyPositioned { coords ->
+                // مركز الفقاعة في إحداثيات النافذة (بكسل) — بيتسلّم للأوفرلاي وقت الخروج
+                val c = coords.localToWindow(
+                    androidx.compose.ui.geometry.Offset(
+                        coords.size.width / 2f,
+                        coords.size.height / 2f
+                    )
+                )
+                onCenter(c.x, c.y)
             }
             .graphicsLayer {
                 scaleX = scale.value
@@ -187,8 +206,9 @@ private fun SuggestionLine() {
 /** الشريط الأبيض بيتزحلق بين الوضعين بدل ما ينط، ولون النص بيتدرّج مع الحركة. */
 @Composable
 private fun ModeBar(fullControl: Boolean, onChange: (Boolean) -> Unit) {
-    val t by animateFloatAsState(
-        targetValue = if (fullControl) 1f else 0f,
+    val slot = HomeMath.modeSlot(fullControl)
+    val f by animateFloatAsState(
+        targetValue = HomeMath.pillFraction(slot),
         animationSpec = tween(300, easing = FastOutSlowInEasing),
         label = "mode"
     )
@@ -197,18 +217,19 @@ private fun ModeBar(fullControl: Boolean, onChange: (Boolean) -> Unit) {
             .background(TomaDesign.Glass).padding(6.dp)
     ) {
         val half = maxWidth / 2
-        // الاتجاه RTL: العنصر الأول («تحكّم كامل») على اليمين
+        // absoluteOffset مش offset: offset بيتعكس في RTL فكان بيودّي الشريط للجهة الغلط.
+        // هنا ١ = يمين دايمًا، والعنصر الأول («تحكّم كامل») هو اللي على اليمين في RTL.
         Box(
             Modifier
-                .offset(x = half * t)
+                .absoluteOffset(x = half * f)
                 .width(half)
                 .height(50.dp)
                 .clip(RoundedCornerShape(50))
                 .background(Color.White)
         )
         Row(Modifier.fillMaxWidth()) {
-            ModeItem("تحكّم كامل", fullControl, Modifier.weight(1f)) { onChange(true) }
-            ModeItem("يسألني أولًا", !fullControl, Modifier.weight(1f)) { onChange(false) }
+            ModeItem(HomeMath.MODE_LABELS[0], slot == 0, Modifier.weight(1f)) { onChange(true) }
+            ModeItem(HomeMath.MODE_LABELS[1], slot == 1, Modifier.weight(1f)) { onChange(false) }
         }
     }
 }

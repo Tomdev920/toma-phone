@@ -37,6 +37,8 @@ import kotlin.math.abs
 object BubbleController {
 
     private var view: android.view.View? = null
+    /** مركز (بكسل) تتفتح عنده الفقاعة الجاية — بيمرّره التطبيق من فقاعة الشاشة الرئيسية. */
+    private var pendingCenter: android.graphics.Point? = null
     private var params: WindowManager.LayoutParams? = null
     private var panel: TextView? = null
     private var panelParams: WindowManager.LayoutParams? = null
@@ -92,8 +94,12 @@ object BubbleController {
         val manager = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         wm = manager
         val dm = ctx.resources.displayMetrics
-        val size = (84 * dm.density).toInt()
-        val sizeH = (64 * dm.density).toInt()
+        // الكثافة من مقاييس النافذة الحقيقية مش من موارد السياق:
+        // السياق كان بيرجّع كثافة مختلفة (١٫٧٥) فالفقاعة طلعت 147x112 بدل 220x168
+        val density = runCatching { manager.currentWindowMetrics.density }
+            .getOrDefault(dm.density)
+        val size = (84 * density).toInt()
+        val sizeH = (64 * density).toInt()
 
         // ١) البديل الجاهز: فقاعة عادية بتظهر مهما حصل
         val fallback = TextView(ctx).apply {
@@ -183,8 +189,52 @@ object BubbleController {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = if (savedX >= 0) savedX else dm.widthPixels - size - 12
-            y = if (savedY >= 0) savedY else (dm.heightPixels * 0.55f).toInt()
+            // المكان المحفوظ بيتقصّ على حدود الشاشة الحالية — ممكن يكون من شاشة تانية أو دوران
+            val bounds = runCatching { manager.currentWindowMetrics.bounds }.getOrNull()
+            val screenW = bounds?.width() ?: dm.widthPixels
+            val screenH = bounds?.height() ?: dm.heightPixels
+            val ins = runCatching {
+                manager.currentWindowMetrics.windowInsets
+                    .getInsetsIgnoringVisibility(
+                        android.view.WindowInsets.Type.systemBars() or
+                            android.view.WindowInsets.Type.displayCutout()
+                    )
+            }.getOrNull()
+            val top = ins?.top ?: 0
+            val bottom = ins?.bottom ?: 0
+            val centre = pendingCenter
+            pendingCenter = null
+            val (cx, cy) = if (centre != null) {
+                BubbleMath.clampCenter(
+                    centerX = centre.x,
+                    centerY = centre.y,
+                    screenW = screenW,
+                    screenH = screenH,
+                    size = size,
+                    sizeH = sizeH,
+                    topInset = top,
+                    bottomInset = bottom
+                )
+            } else {
+                BubbleMath.clamp(
+                    savedX = savedX,
+                    savedY = savedY,
+                    screenW = screenW,
+                    screenH = screenH,
+                    size = size,
+                    sizeH = sizeH,
+                    topInset = top,
+                    bottomInset = bottom,
+                    defaultX = screenW - size - 12,
+                    defaultY = (screenH * 0.55f).toInt()
+                )
+            }
+            x = cx
+            y = cy
+            TomaLog.line(
+                "BUBBLE", "pos",
+                "saved=($savedX,$savedY) → ($cx,$cy) | screen=${screenW}x$screenH | insets=$top/$bottom"
+            )
         }
 
         var startX = 0
@@ -509,5 +559,44 @@ object BubbleController {
         owner = null
         view = null
         params = null
+    }
+
+    /**
+     * إخفاء/إظهار الفقاعة من غير ما نهدّ النافذة.
+     * التطبيق بيستخدمها: الفقاعة العايمة مش بتظهر وهو في المقدمة، وبترجع أول ما يروح ورا.
+     * لو النافذة مش موجودة أصلًا وطالب إظهار، بنعملها show عادي.
+     */
+    /**
+     * تثبيت مكان الفقاعة الجاي عند مركز معيّن على الشاشة (بكسل).
+     * التطبيق بيحسب مركز فقاعته في الشاشة الرئيسية وبيمرّره قبل ما يخرج،
+     * فالفقاعة العايمة تظهر في نفس النقطة اللي الفقاعة صغرت عندها.
+     */
+    fun placeAt(service: TomaAccessibilityService, centerX: Int, centerY: Int) {
+        pendingCenter = android.graphics.Point(centerX, centerY)
+        TomaLog.line("BUBBLE", "place-at", "center=($centerX,$centerY)")
+    }
+
+    fun setVisible(service: TomaAccessibilityService, visible: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post {
+                runCatching { setVisible(service, visible) }.onFailure {
+                    TomaLog.line("BUBBLE", "visible-crash", (it.message ?: it.javaClass.simpleName).take(120))
+                }
+            }
+            return
+        }
+        val v = view
+        if (v == null) {
+            if (visible) show(service)
+            return
+        }
+        val target = if (visible) View.VISIBLE else View.GONE
+        runCatching { v.visibility = target }
+        panel?.let { runCatching { it.visibility = target } }
+        if (visible) startTicker(service) else stopTicker()
+        TomaLog.line(
+            "BUBBLE", if (visible) "visible" else "hidden",
+            if (visible) "التطبيق ورا" else "التطبيق في المقدمة"
+        )
     }
 }

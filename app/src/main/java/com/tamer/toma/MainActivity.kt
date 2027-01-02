@@ -134,16 +134,26 @@ class MainActivity : ComponentActivity() {
         // الفقاعة العايمة بتختفي والتطبيق في المقدمة: فقاعة الشاشة الرئيسية هي اللي بتظهر
         if (Prefs.bubbleOn(this)) {
             TomaAccessibilityService.instance?.let {
-                runCatching { com.tamer.toma.access.BubbleController.hide(it) }
+                runCatching { com.tamer.toma.access.BubbleController.setVisible(it, false) }
             }
         }
+    }
+
+    override fun onStop() {
+        // شبكة أمان: لو onPause اتأخر أو اتخطى، الفقاعة ترجع برضه
+        if (Prefs.bubbleOn(this) && !isFinishing) {
+            TomaAccessibilityService.instance?.let {
+                runCatching { com.tamer.toma.access.BubbleController.setVisible(it, true) }
+            }
+        }
+        super.onStop()
     }
 
     override fun onPause() {
         // التطبيق راح ورا: الفقاعة العايمة بترجع زي ما كانت
         if (Prefs.bubbleOn(this)) {
             TomaAccessibilityService.instance?.let {
-                runCatching { com.tamer.toma.access.BubbleController.show(it) }
+                runCatching { com.tamer.toma.access.BubbleController.setVisible(it, true) }
             }
         }
         super.onPause()
@@ -168,6 +178,9 @@ private fun TomaRoot() {
     ) { granted ->
         if (granted) com.tamer.toma.voice.VoiceLoop.toggle(ctx)
     }
+
+    // مركز فقاعة الشاشة الرئيسية في إحداثيات النافذة — بيتحدّث مع كل رسم
+    var bubbleCenter by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     // وضع التحكم: نفس الإعداد المخزّن (Prefs.continuous) — مفيش حالة جديدة مخترعة
     var fullControl by remember { mutableStateOf(Prefs.continuous(ctx)) }
@@ -199,8 +212,17 @@ private fun TomaRoot() {
                     com.tamer.toma.voice.VoiceLoop.toggle(ctx)
                 }
             },
-            // الضغط على الفقاعة: نفس تبديل الجلسة، وبعد ما تصغر الفقاعة التطبيق بيخرج
-            onLeave = { (ctx as? android.app.Activity)?.moveTaskToBack(true) },
+            onBubbleCenter = { x, y -> bubbleCenter = x.toInt() to y.toInt() },
+            // الضغط على الفقاعة: نفس تبديل الجلسة، وبعد ما تصغر الفقاعة التطبيق بيخرج،
+            // والفقاعة العايمة بتظهر في نفس النقطة اللي صغرت عندها
+            onLeave = {
+                val c = bubbleCenter
+                val svc = TomaAccessibilityService.instance
+                if (c != null && svc != null) {
+                    runCatching { com.tamer.toma.access.BubbleController.placeAt(svc, c.first, c.second) }
+                }
+                (ctx as? android.app.Activity)?.moveTaskToBack(true)
+            },
             onModeChange = { on ->
                 fullControl = on
                 Prefs.setContinuous(ctx, on)
