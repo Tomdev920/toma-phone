@@ -461,6 +461,7 @@ private fun SettingsRoute(onBack: () -> Unit) {
     // بصمة الصوت
     var voicePrintOn by remember { mutableStateOf(com.tamer.toma.voice.VoiceGate.isOn(ctx)) }
     var voiceEnrolled by remember { mutableStateOf(com.tamer.toma.voice.VoiceGate.hasProfile(ctx)) }
+    var silentOut by remember { mutableStateOf(Prefs.silent(ctx)) }
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
@@ -529,6 +530,12 @@ private fun SettingsRoute(onBack: () -> Unit) {
         onVoicePrintToggle = {
             com.tamer.toma.voice.VoiceGate.setOn(ctx, it)
             voicePrintOn = it
+        },
+        silentOut = silentOut,
+        onSilentToggle = {
+            Prefs.setSilent(ctx, it)
+            silentOut = it
+            TomaLog.line("UI", "silent-toggle", "on=$it")
         },
         onEnrolVoice = {
             scope.launch {

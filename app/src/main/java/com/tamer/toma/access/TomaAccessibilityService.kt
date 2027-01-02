@@ -201,6 +201,57 @@ class TomaAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * تفريغ خانة الكتابة. أول حاجة ACTION_SET_TEXT فاضي — خطوة واحدة ومابتغلطش.
+     * لو الخانة مش بتدعمها: نحدد الكل ونمسح، وبعدها fallback: ضغط متكرر على المسح.
+     */
+    fun clearText(index: Int = -1): Boolean {
+        val target = resolveField(index) ?: run {
+            TomaLog.line("CLEAR", "no-field", "index=$index")
+            return false
+        }
+        val args = android.os.Bundle().apply {
+            putCharSequence(
+                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, ""
+            )
+        }
+        if (runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)) {
+            TomaLog.line("CLEAR", "set-text", "ok=true | index=$index")
+            return true
+        }
+        // تحديد الكل بعدين مسح
+        runCatching { target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        val len = runCatching { target.text?.length ?: 0 }.getOrDefault(0)
+        val selArgs = android.os.Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+        }
+        val selected = runCatching {
+            target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
+        }.getOrDefault(false)
+        val cut = runCatching {
+            target.performAction(AccessibilityNodeInfo.ACTION_CUT)
+        }.getOrDefault(false)
+        TomaLog.line("CLEAR", "select-cut", "selected=$selected | cut=$cut | len=$len")
+        if (selected && cut) return true
+        // آخر حل: مسح حرف حرف من الشجرة
+        var guard = 0
+        var cleared = false
+        while (guard < 200) {
+            guard += 1
+            val cur = runCatching { target.text?.toString().orEmpty() }.getOrDefault("")
+            if (cur.isEmpty()) { cleared = true; break }
+            val delArgs = android.os.Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cur.length - 1)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cur.length)
+            }
+            runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, delArgs) }
+            if (!runCatching { target.performAction(AccessibilityNodeInfo.ACTION_CUT) }.getOrDefault(false)) break
+        }
+        TomaLog.line("CLEAR", "loop", "cleared=$cleared | tries=$guard")
+        return cleared
+    }
+
+    /**
      * كشف الخانة زي 0.18.0 بالظبط: العنصر المطلوب لو editable، وإلا اللي عليه المؤشر،
      * وإلا أول خانة في الشجرة. الرفض بس لما الشاشة مفيهاش أي خانة.
      */

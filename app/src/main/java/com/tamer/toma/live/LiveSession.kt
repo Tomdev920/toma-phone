@@ -350,14 +350,15 @@ object LiveSession {
     /** آخر طلب قاله هو — بيستخدم في مطابقة المنتج قبل الدوس. */
     @Volatile var lastUserRequest = ""
 
-    /** الرد بييجي نص. الصوت بيتقال محليًا (TTS) بس لما الشاشة مقفولة أو التطبيق مش قدام. */
-    @Volatile private var textOut = true
+    /** وضع صامت: مبنشغّلش صوت الرد، بنقرا النص من outputTranscription. */
+    @Volatile private var silentOut = true
 
     /** الجلسة الحالية نص ولا صوت — بيتسجّل في اللوج. */
     @Volatile private var lastSpokenText = ""
 
     /** الصوت مقفول افتراضيًا في كل الحالات. بيتفتح لدور واحد بس لما يقول «اتكلم». */
     @Volatile private var speakOnce = false
+    @Volatile private var silentDropLogged = false
 
     private fun shouldSpeak(): Boolean = speakOnce
 
@@ -404,9 +405,9 @@ object LiveSession {
         TomaLog.line("LIVE", "model", "$model | ${candIndex + 1}/${candidates.size}")
 
         appCtx = app
-        // نص في كل الحالات. الصوت مابيرجعش غير لما يقول «اتكلم»، ولدور واحد بس.
-        textOut = true
-        TomaLog.line("LIVE", "output-mode", if (textOut) "text" else "audio")
+        // وضع صامت (افتراضي): الصوت بيتولد بس مش بيتشغّل، والنص من الترانسكريبت
+        silentOut = com.tamer.toma.data.Prefs.silent(app)
+        TomaLog.line("LIVE", "output-mode", if (silentOut) "silent" else "voice")
         active.set(true)
         startedAt = SystemClock.elapsedRealtime()
         lastActivity = startedAt
@@ -1382,7 +1383,8 @@ object LiveSession {
                 )
                 .put("language_code", "ar-EG")
             val gc = JSONObject()
-                .put("responseModalities", JSONArray().put(if (LiveSession.textOut) "TEXT" else "AUDIO"))
+                // الموديلات دي بتقبل AUDIO بس (TEXT بيرجع 1007). الصامت = بنتجاهل الصوت.
+                .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("speechConfig", speech)
                 // MINIMAL: مفيش تفكير قبل التنفيذ — الرد يبقى أسرع
                 .put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
@@ -1487,12 +1489,7 @@ object LiveSession {
                         if (LiveSession.freshTried.compareAndSet(false, true)) {
                             LiveSession.resumeHandle = ""
                             // وضع النص ممكن يكون مرفوض من الموديل — نرجع للصوت بدل ما نقع
-                            if (LiveSession.textOut) {
-                                LiveSession.textOut = false
-                                TomaLog.line("LIVE", "setup-fallback", "text→audio | مفيش setupComplete")
-                            } else {
-                                TomaLog.line("LIVE", "setup-fallback", "fresh | مفيش setupComplete")
-                            }
+                            TomaLog.line("LIVE", "setup-fallback", "fresh | مفيش setupComplete")
                             LiveSession.appCtx?.let { LiveSession.reopen(it) }
                         }
                     }
@@ -1676,6 +1673,8 @@ object LiveSession {
             }
             sc?.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
                 saidText = (saidText + it)
+                // وضع صامت: النص هو الرد — بيظهر في الفقاعة (وبيتقال بس لو طلب «اتكلم»)
+                LiveSession.onModelText(saidText)
                 TomaLog.line("LIVE", "said", it.take(160))
                 com.tamer.toma.voice.VoiceRunner.setSayText(saidText.take(200))
             }
@@ -1701,6 +1700,12 @@ object LiveSession {
                                 }
                             } else if (LiveSession.actionMode) {
                                 // وضع صامت بعد التنفيذ عشان ما ترغيش بين الخطوات
+                            } else if (LiveSession.silentOut && !LiveSession.speakOnce) {
+                                // صامت: الصوت اتولد على السيرفر وبيترمي — النص هو اللي بيظهر
+                                if (!LiveSession.silentDropLogged) {
+                                    LiveSession.silentDropLogged = true
+                                    TomaLog.line("LIVE", "silent-drop", "audio discarded | text only")
+                                }
                             } else {
                                 TomaLog.line("LIVE", "audio-in", "bytes=${pcm.size} | ${inline.optString("mimeType")}")
                                 LiveSession.play(pcm)

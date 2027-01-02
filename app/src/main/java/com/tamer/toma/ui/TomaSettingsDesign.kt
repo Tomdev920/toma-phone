@@ -101,6 +101,8 @@ fun TomaSettingsScreen(
     voiceEnrolled: Boolean = false,
     onVoicePrintToggle: (Boolean) -> Unit = {},
     onEnrolVoice: () -> Unit = {},
+    silentOut: Boolean = true,
+    onSilentToggle: (Boolean) -> Unit = {},
 ) {
     var tab by remember { mutableStateOf(0) } // 0 شخصيتها، 1 صلاحياتها
     var newKey by remember { mutableStateOf("") }
@@ -242,6 +244,13 @@ fun TomaSettingsScreen(
                 "الموديل: $modelLabel — بيتحدد أول أمر",
                 stringResource(R.string.act_check), onCheckKey
             )
+            // صامت أو صوت: الصامت بيشيل الكلام بس مش أسرع
+            PermissionRow(
+                "وضع صامت",
+                if (silentOut) "الرد بيتكتب في الفقاعة بس — مش أسرع، الصوت بيتولد وبيترمي"
+                else "الرد بيتقال بصوت تومة",
+                if (silentOut) "شغّل الصوت" else "اسكته"
+            ) { onSilentToggle(!silentOut) }
             // بصمة الصوت: محافظة — الرفض بس لما تكون متأكدة
             PermissionRow(
                 "بصمة صوتك",

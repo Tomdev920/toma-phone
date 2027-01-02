@@ -287,7 +287,7 @@ object AgentLoop {
                     break
                 }
                 val need = requiredPhrase(request)
-                if (need != null && cmd.label.length >= 15 && !matchesPhrase(cmd.label, need)) {
+                if (need != null && cmd.label.length >= 25 && !matchesPhrase(cmd.label, need)) {
                     val visible = elements.filter { it.text.length > 3 }.take(6)
                         .joinToString("، ") { it.text.take(30) }
                     TomaLog.line("GUARD", "mismatch", "need=$need | tapped=${cmd.label.take(40)}")
@@ -382,6 +382,10 @@ object AgentLoop {
             "type" -> {
                 if (cmd.text.isEmpty()) return "مفيش نص أكتبه"
                 if (!s.typeInto(cmd.index, cmd.text)) "مفيش خانة كتابة على الشاشة" else null
+            }
+            "clear" -> {
+                // تفريغ الخانة: ACTION_SET_TEXT فاضي، وبعدها تحديد الكل ومسح
+                if (!s.clearText(cmd.index)) "مقدرتش أفرّغ خانة الكتابة" else null
             }
             "enter" -> if (!s.imeEnter()) "مفيش زرار إرسال أو بحث في الخانة" else null
             "scroll" -> {

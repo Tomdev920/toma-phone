@@ -18,7 +18,7 @@ object CommandLine {
     val VERBS = setOf(
         "tap", "type", "enter", "scroll", "back", "home", "recents", "long_press",
         "swipe", "drag", "open_app", "open_link", "alarm", "timer", "reminder",
-        "call", "sms", "toggle", "notify", "media", "say", "done", "fail"
+        "call", "sms", "toggle", "notify", "media", "say", "done", "fail", "clear"
     )
 
     /** بيحوّل سطر خام لأمر. null يعني سطر فاضي أو تعليق. */
@@ -37,6 +37,7 @@ object CommandLine {
                 if (idx == null) return Cmd("fail", say = "«$verb» من غير رقم عنصر")
                 Cmd(verb, index = idx, label = rest.substringAfter(' ', "").trim())
             }
+            "clear" -> Cmd("clear", index = rest.trim().toIntOrNull() ?: -1, text = rest.trim())
             "type" -> {
                 val first = rest.substringBefore(' ')
                 val idx = first.toIntOrNull()

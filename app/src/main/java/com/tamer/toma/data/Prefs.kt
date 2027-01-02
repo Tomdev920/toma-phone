@@ -38,6 +38,13 @@ object Prefs {
     fun setLive(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("live", on).apply()
 
     fun bubbleOn(ctx: Context): Boolean = p(ctx).getBoolean("bubble", true)
+
+    /**
+     * وضع صامت: الصوت بيتولد من السيرفر (زي العادي) بس مش بيتشغّل — بنقرا النص بس.
+     * مش أسرع: التوليد بيحصل وبيتحاسب عليه. الفرق إنه مابيتكلمش.
+     */
+    fun silent(ctx: Context): Boolean = p(ctx).getBoolean("silent_out", true)
+    fun setSilent(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("silent_out", on).apply()
     fun setBubble(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("bubble", on).apply()
 
     fun bubbleX(ctx: Context): Int = p(ctx).getInt("bubble_x", -1)
