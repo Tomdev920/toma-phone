@@ -1136,7 +1136,20 @@ object LiveSession {
                 val err = reopen(ctx)
                 if (err == null) {
                     val t0 = SystemClock.elapsedRealtime()
-                    while (SystemClock.elapsedRealtime() - t0 < 8000 && active.get() && !ready) delay(100)
+                    // السوكيت نفسه غير الـsetupComplete: لو الاتصال ما اتفتحش خالص
+                    // مفيش معنى نستنى 8 ثواني على setupComplete — بنفشل أسرع ونعيد.
+                    var socketOpened = false
+                    while (SystemClock.elapsedRealtime() - t0 < 8000 && active.get() && !ready) {
+                        if (!socketOpened && openAt > 0L) {
+                            socketOpened = true
+                            TomaLog.line("LIVE", "reconnect-open", "${SystemClock.elapsedRealtime() - t0}ms")
+                        }
+                        if (!socketOpened && SystemClock.elapsedRealtime() - t0 > 4000) {
+                            TomaLog.line("LIVE", "reconnect-fail", "السوكيت مش فاتح في 4 ثواني")
+                            break
+                        }
+                        delay(100)
+                    }
                     if (ready) {
                         val took = SystemClock.elapsedRealtime() - t0
                         TomaLog.line("LIVE", "reconnected", "attempts=$attempt | ${took}ms")
@@ -1564,7 +1577,15 @@ object LiveSession {
                 // بنجمّع الدور وبعدها بنقرر — مش على أول جزء.
                 if (turnHeard.isEmpty()) pendingTurnStart = SystemClock.elapsedRealtime()
                 turnHeard = (turnHeard + it)
-                if (pendingVerb.isNotEmpty() && LiveSession.isStrictConfirm(turnHeard)) {
+                val gateNow = if (pendingVerb.isNotEmpty()) LiveSession.gateDecision(turnHeard) else null
+                if (gateNow == false) {
+                    val verb = pendingVerb
+                    pendingVerb = ""
+                    pendingLines = ""
+                    confirmed = false
+                    TomaLog.line("GATE", "resolve", "$verb | no | src=transcript | ok=dropped")
+                }
+                if (pendingVerb.isNotEmpty() && (gateNow == true || LiveSession.isStrictConfirm(turnHeard))) {
                     val verb = pendingVerb
                     val lines = pendingLines
                     confirmed = true
@@ -1579,7 +1600,7 @@ object LiveSession {
                         if (c != null) {
                             enqueueLines(c, lines) { r ->
                                 LiveSession.confirmed = false
-                                TomaLog.line("GATE", "confirm", "$verb | resumed=true | ok=${r.take(50)}")
+                                TomaLog.line("GATE", "resolve", "$verb | yes | src=transcript | ok=${r.take(40)}")
                             }
                         } else {
                             confirmed = false
@@ -1649,7 +1670,7 @@ object LiveSession {
                 armedPeak = 0
                 turnCounter += 1
                 if (pendingVerb.isNotEmpty() && pendingTurnStart > pendingAt &&
-                    !LiveSession.isStrictConfirm(heardThisTurn)
+                    LiveSession.gateDecision(heardThisTurn) == false
                 ) {
                     // رد على البوابة مش تأكيد: السكوت معناه لا
                     TomaLog.line("GATE", "expired", "$pendingVerb | reason=declined | heard=${heardThisTurn.take(40)}")
@@ -1718,6 +1739,24 @@ object LiveSession {
                     )
                 }
                 val danger = LiveSession.dangerousVerb(allLines)
+                if (danger != null && LiveSession.pendingVerb.isNotEmpty()) {
+                    // بوابة مفتوحة أصلًا: الموديل بيعيد النداء بدل ما يستنى.
+                    // مفيش سؤال تاني ومفيش تصفير للـttl — بنرد عليه إن فيه تأكيد مستني.
+                    TomaLog.line("GATE", "reissue", "$danger | ignored")
+                    val held = JSONArray()
+                    validCalls.forEach { c ->
+                        held.put(
+                            JSONObject().put("id", c.id).put("name", c.name)
+                                .put("response", JSONObject().put("result", "مستني تأكيد تامر — مفيش تنفيذ تاني"))
+                        )
+                    }
+                    if (held.length() > 0) {
+                        webSocket.send(
+                            JSONObject().put("toolResponse", JSONObject().put("functionResponses", held)).toString()
+                        )
+                    }
+                    return
+                }
                 if (danger != null && LiveSession.alreadyRanConfirmed(allLines)) {
                     // هو قال أيوه، والأمر اتنفّذ فعلًا — إعادة النداء من الموديل مش تنفيذ تاني
                     TomaLog.line("GATE", "confirm", "$danger | resumed=true | ok=already-ran")
@@ -1916,6 +1955,38 @@ object LiveSession {
         "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "confirm", "approved",
         "go ahead", "do it", "go", "correct"
     )
+
+    private val GATE_YES = setOf(
+        "ايوه", "ايوة", "ايوا", "أيوه", "أيوة", "اه", "أه", "آه", "نعم", "تمام", "ماشي",
+        "اتفضل", "يلا", "اكمل", "أكمل", "موافق", "اكد", "أكد", "نفذ", "نفّذ",
+        "ok", "okay", "yes", "yeah", "yep", "yup", "sure", "confirm", "go", "approved"
+    )
+    private val GATE_NO = setOf(
+        "لا", "لأ", "لاء", "بلاش", "مش", "كنسل", "الغاء", "إلغاء", "استنى", "استني",
+        "بطل", "خلاص", "no", "nope", "cancel", "stop", "never", "not"
+    )
+
+    /**
+     * قرار التأكيد من كلامه هو — مش من الموديل.
+     * true = أيوه، false = لأ، null = لسه مفيش قرار.
+     */
+    fun gateDecision(raw: String): Boolean? {
+        val cleaned = raw.lowercase()
+            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return null
+        val words = cleaned.split(' ').filter { it.isNotEmpty() }
+        val head = words.firstOrNull() ?: return null
+        if (head in GATE_YES) return true
+        if (head in GATE_NO) return false
+        if (words.size <= 3) {
+            val phrase = words.joinToString(" ")
+            if (phrase in GATE_YES) return true
+            if (phrase in GATE_NO) return false
+        }
+        return null
+    }
 
     /** تأكيد واضح: الكلمة لوحدها، أو جملة قصيرة بتبدأ بيها («أيوه اتصل»). */
     fun isStrictConfirm(raw: String): Boolean {
