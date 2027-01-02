@@ -171,10 +171,12 @@ class SegmentedUiTest {
     fun settingsShowsEveryVoiceAndTheSelectedOneIsUnderTheCapsule() {
         settings(voiceTone = 2)
         compose.waitForIdle()
-        // الأربعة أسماء ظاهرة
-        for (v in TOMA_VOICES) {
-            compose.onNodeWithText(v.name, substring = true).assertIsDisplayed()
+        // الأربع نغمات ظاهرة كاختيارات
+        for (tone in listOf("عميق", "ثابت", "واثق", "خفيف")) {
+            compose.onNodeWithText(tone).assertIsDisplayed()
         }
+        // والاسم الحقيقي للصوت المختار ظاهر تحت السلايدر
+        compose.onNodeWithText(TOMA_VOICES[2].name, substring = true).assertIsDisplayed()
         val cap = compose.onNodeWithTag("voice-capsule").getUnclippedBoundsInRoot()
         val lab = compose.onNodeWithTag("voice-label-2").getUnclippedBoundsInRoot()
         assertEquals(lab.left.value, cap.left.value, 2f)
