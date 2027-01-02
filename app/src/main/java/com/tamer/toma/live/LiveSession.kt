@@ -1667,7 +1667,7 @@ object LiveSession {
                     LiveSession.speakOnce = true
                     TomaLog.line("LIVE", "speak-once", "requested-by-voice")
                 }
-                heardText = (heardText + it)
+                heardText = com.tamer.toma.data.TextOut.merge(heardText, it)
                 LiveSession.lastUserRequest = heardText
                 TomaLog.line("LIVE", "heard", it.take(160))
                 com.tamer.toma.voice.VoiceRunner.setHeard(heardText.take(200))
@@ -1677,7 +1677,7 @@ object LiveSession {
                 }
             }
             sc?.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
-                saidText = (saidText + it)
+                saidText = com.tamer.toma.data.TextOut.merge(saidText, it)
                 // وضع صامت: النص هو الرد — بيظهر في الفقاعة (وبيتقال بس لو طلب «اتكلم»)
                 LiveSession.onModelText(saidText)
                 TomaLog.line("LIVE", "said", it.take(160))
