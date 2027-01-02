@@ -158,7 +158,8 @@ fun TomaSettingsScreen(
                     selected = controlMode,
                     onSelect = onControlMode,
                     fontFamily = TomaSettingsTokens.Body,
-                    track = TomaSettingsTokens.Bar
+                    track = TomaSettingsTokens.Bar,
+                    tag = "control"
                 )
             }
             // يرد على النداء
@@ -168,7 +169,8 @@ fun TomaSettingsScreen(
                     selected = wakeAnswer,
                     onSelect = onWakeAnswer,
                     fontFamily = TomaSettingsTokens.Body,
-                    track = TomaSettingsTokens.Bar
+                    track = TomaSettingsTokens.Bar,
+                    tag = "wake"
                 )
             }
             // الصوت
@@ -178,7 +180,8 @@ fun TomaSettingsScreen(
                     selected = voiceTone,
                     onSelect = onVoiceTone,
                     fontFamily = TomaSettingsTokens.Body,
-                    track = TomaSettingsTokens.Bar
+                    track = TomaSettingsTokens.Bar,
+                    tag = "voice"
                 )
                 val v = TOMA_VOICES[voiceTone.coerceIn(0, TOMA_VOICES.size - 1)]
                 Text(
@@ -194,7 +197,8 @@ fun TomaSettingsScreen(
                     selected = if (bubbleOn) 0 else 1,
                     onSelect = { onBubbleToggle(it == 0) },
                     fontFamily = TomaSettingsTokens.Body,
-                    track = TomaSettingsTokens.Bar
+                    track = TomaSettingsTokens.Bar,
+                    tag = "bubble"
                 )
                 Text(
                     stringResource(R.string.bubble_hint),
@@ -209,7 +213,8 @@ fun TomaSettingsScreen(
                     selected = language,
                     onSelect = onLanguage,
                     fontFamily = TomaSettingsTokens.Body,
-                    track = TomaSettingsTokens.Bar
+                    track = TomaSettingsTokens.Bar,
+                    tag = "language"
                 )
             }
         } else {

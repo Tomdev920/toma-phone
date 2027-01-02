@@ -54,6 +54,12 @@ android {
     buildConfig = true
   }
   lint { checkReleaseBuilds = false; abortOnError = false }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      isReturnDefaultValues = true
+    }
+  }
   dependenciesInfo { includeInApk = false }
 }
 
@@ -74,6 +80,10 @@ dependencies {
   implementation("com.microsoft.onnxruntime:onnxruntime-mobile:1.18.0")
   debugImplementation(libs.androidx.compose.ui.tooling.preview)
   testImplementation(libs.junit)
+  testImplementation("org.robolectric:robolectric:4.16.1")
+  testImplementation("androidx.test:core:1.6.1")
+  testImplementation("androidx.compose.ui:ui-test-junit4")
+  testImplementation("androidx.compose.ui:ui-test-manifest")
   androidTestImplementation("androidx.test.ext:junit:1.2.1")
   androidTestImplementation("androidx.test:runner:1.6.2")
   androidTestImplementation("androidx.test:core:1.6.1")

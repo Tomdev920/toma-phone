@@ -218,6 +218,7 @@ private fun ModeBar(fullControl: Boolean, onChange: (Boolean) -> Unit) {
         ),
         selected = HomeMath.modeSlot(fullControl),
         onSelect = { onChange(it == 0) },
-        fontFamily = TomaDesign.Body
+        fontFamily = TomaDesign.Body,
+        tag = "mode"
     )
 }

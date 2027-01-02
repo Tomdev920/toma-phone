@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -47,6 +48,7 @@ fun TomaSegmented(
     capsule: Color = Color.White,
     labelOn: Color = Color.Black,
     labelOff: Color = TomaDesign.Soft,
+    tag: String = "seg",
 ) {
     val n = options.size.coerceAtLeast(1)
     val index = selected.coerceIn(0, n - 1)
@@ -71,6 +73,7 @@ fun TomaSegmented(
                 .height(46.dp)
                 .clip(RoundedCornerShape(50))
                 .background(capsule)
+                .testTag("$tag-capsule")
         )
         Row(Modifier.fillMaxWidth()) {
             options.forEachIndexed { i, label ->
@@ -80,7 +83,8 @@ fun TomaSegmented(
                     fontFamily = fontFamily,
                     labelOn = labelOn,
                     labelOff = labelOff,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    tag = "$tag-label-$i"
                 ) { onSelect(i) }
             }
         }
@@ -95,6 +99,7 @@ private fun SegmentItem(
     labelOn: Color,
     labelOff: Color,
     modifier: Modifier,
+    tag: String,
     onTap: () -> Unit,
 ) {
     val color by animateColorAsState(
@@ -107,7 +112,8 @@ private fun SegmentItem(
         modifier
             .height(46.dp)
             .clip(RoundedCornerShape(50))
-            .clickable(interactionSource = interaction, indication = null, onClick = onTap),
+            .clickable(interactionSource = interaction, indication = null, onClick = onTap)
+            .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = color, fontSize = 15.sp, fontFamily = fontFamily)
