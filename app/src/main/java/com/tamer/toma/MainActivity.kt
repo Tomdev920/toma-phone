@@ -153,6 +153,10 @@ class MainActivity : ComponentActivity() {
         a11yTick.value = a11yTick.value + 1
         // شاشة البداية: خدمة الوصول بتتفعل من برّه التطبيق، فلازم نقراها كل رجوع
         onboardTick.value = onboardTick.value + 1
+        // كيبورد تومة: لو متفعّل بس مش مختار بنختاره، والحالة بتتسجّل لو اتغيّرت.
+        // من غيره الكتابة في WebView وCompose مش بتشتغل (ACTION_SET_TEXT بيرجّع true وكذب).
+        runCatching { com.tamer.toma.input.TomaIme.prepare(this) }
+            .onFailure { TomaLog.line("IME", "prepare-failed", (it.message ?: it.javaClass.simpleName).take(80)) }
         // pre-open: الجلسة بتفتح والتطبيق جه قدام، عشان الدوسة تسمع على طول.
         // المايك بيفضل مقفول لحد الدوسة، والجلسة المفتوحة من غير استخدام بتتقفل بحارس السكوت.
         com.tamer.toma.live.LiveSession.prewarm(this)
@@ -572,10 +576,19 @@ private fun SettingsRoute(onBack: () -> Unit) {
         selfTestBusy = selfTestBusy,
         selfTestReady = selfTestFile != null,
         onBack = onBack,
+        imeOn = runCatching { com.tamer.toma.input.TomaIme.isEnabled(ctx) }.getOrDefault(false),
         onAccessibilitySettings = {
             runCatching {
                 ctx.startActivity(
                     Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        },
+        onImeSettings = {
+            runCatching {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
