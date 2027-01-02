@@ -535,16 +535,22 @@ class TomaAccessibilityService : AccessibilityService() {
         if (clean.isEmpty()) return false
         // الموديل بيبعت الباكدج بحروف صغيرة/ناقصة: بنطابقه على المثبّت، وبعدين على اسم التطبيق.
         // فرق حرف واحد ماينفعش يكون الفرق بين إنه يشتغل وإنه يعتذر.
-        val real = resolvePackage(clean) ?: clean
-        if (real != clean) TomaLog.line("ACT", "pkg-resolve", "$clean → $real")
-        val li = runCatching { packageManager.getLaunchIntentForPackage(real) }.getOrNull()
+        // فشل أول: نمسح الفهرس مرة ونعيد المحاولة قبل ما نقول «مش متثبت»
+        var real = resolvePackage(clean)
+        if (real == null) {
+            runCatching { com.tamer.toma.data.AppIndex.rescanNow(packageManager) }
+            real = resolvePackage(clean)
+        }
+        val resolved = real ?: clean
+        if (resolved != clean) TomaLog.line("ACT", "pkg-resolve", "$clean → $resolved")
+        val li = runCatching { packageManager.getLaunchIntentForPackage(resolved) }.getOrNull()
         if (li != null) {
             li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             return runCatching { startActivity(li); true }.getOrDefault(false)
         }
         val main = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
-            setPackage(real)
+            setPackage(resolved)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching { startActivity(main); true }.getOrDefault(false)
