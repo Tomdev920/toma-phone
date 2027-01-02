@@ -1329,7 +1329,8 @@ object LiveSession {
                                                     )
                                                 )
                                                 .put("required", JSONArray().put("lines"))
-                                        ),
+                                        )
+                                ).put(
                                     JSONObject()
                                         .put("name", "move")
                                         // BLOCKING: الحركة تتنفّذ وتتحقق قبل ما يكمّل كلامه
