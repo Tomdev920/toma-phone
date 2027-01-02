@@ -6,6 +6,14 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -195,7 +203,23 @@ private fun TomaRoot() {
 
     BackHandler(enabled = showSettings) { showSettings = false }
 
-    if (showSettings) {
+    // دخول الإعدادات: سلايد قصير + فيد. والرجوع عكسها بالظبط، مش قطع
+    AnimatedContent(
+        targetState = showSettings,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            val settingsIn = targetState
+            val enter = slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) {
+                if (settingsIn) it else -it / 3
+            } + fadeIn(tween(280))
+            val exit = slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) {
+                if (settingsIn) -it / 3 else it
+            } + fadeOut(tween(200))
+            enter togetherWith exit
+        },
+        label = "settings"
+    ) { settings ->
+    if (settings) {
         SettingsRoute(onBack = { showSettings = false })
     } else {
         TomaHomeScreen(
@@ -229,6 +253,7 @@ private fun TomaRoot() {
             },
             onSettings = { showSettings = true }
         )
+    }
     }
 }
 
