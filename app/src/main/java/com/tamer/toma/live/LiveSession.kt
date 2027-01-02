@@ -1407,7 +1407,12 @@ object LiveSession {
                     .put(
                         "systemInstruction",
                         JSONObject()
-                            .put("parts", JSONArray().put(JSONObject().put("text", LiveSession.SYSTEM)))
+                            .put(
+                                "parts",
+                                JSONArray().put(
+                                    JSONObject().put("text", LiveSession.SYSTEM + LiveSession.appNamesLine())
+                                )
+                            )
                             .put("role", "user")
                     )
                     .apply {
@@ -2147,6 +2152,16 @@ object LiveSession {
             }
         }
         return null
+    }
+
+    /** أسماء التطبيقات المثبتة، أسماء بس من غير باكدجات — عشان الموديل ما يخمّنش باكدج. */
+    private fun appNamesLine(): String {
+        val ctx = appCtx ?: return ""
+        val names = runCatching {
+            com.tamer.toma.data.AppIndex.cached(ctx).map { it.label }.filter { it.isNotBlank() }.distinct()
+        }.getOrDefault(emptyList())
+        if (names.isEmpty()) return ""
+        return "\n\nالتطبيقات المثبتة على الجهاز (أسماء بس): " + names.joinToString("، ")
     }
 
     private val SYSTEM = """
