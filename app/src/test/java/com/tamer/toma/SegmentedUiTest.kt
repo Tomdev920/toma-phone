@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.printToString
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -188,8 +189,9 @@ class SegmentedUiTest {
     fun settingsLanguageRowShowsBothAndCapsuleFollowsIt() {
         settings(language = 1)
         compose.waitForIdle()
-        compose.onNodeWithText("العربية").assertIsDisplayed()
-        compose.onNodeWithText("English").assertIsDisplayed()
+        // صفحة الإعدادات بقت أطول بسطر «القطرة الطائرة» — صف اللغة بيتزحلق له الأول
+        compose.onNodeWithText("العربية").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("English").performScrollTo().assertIsDisplayed()
         val cap = compose.onNodeWithTag("language-capsule").getUnclippedBoundsInRoot()
         val lab = compose.onNodeWithTag("language-label-1").getUnclippedBoundsInRoot()
         assertEquals(lab.left.value, cap.left.value, 2f)
