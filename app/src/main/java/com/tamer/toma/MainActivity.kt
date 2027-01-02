@@ -200,7 +200,7 @@ private fun TomaRoot() {
                 }
             },
             // الضغط على الفقاعة: نفس تبديل الجلسة، وبعد ما تصغر الفقاعة التطبيق بيخرج
-            onLeave = { moveTaskToBack(true) },
+            onLeave = { (ctx as? android.app.Activity)?.moveTaskToBack(true) },
             onModeChange = { on ->
                 fullControl = on
                 Prefs.setContinuous(ctx, on)
