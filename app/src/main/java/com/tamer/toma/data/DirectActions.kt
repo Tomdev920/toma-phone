@@ -616,10 +616,55 @@ object DirectActions {
 
     // ---------- الرابط والميديا ----------
 
+    /**
+     * دومين → التطبيق اللي المفروض يفتحه. التطبيق بيتقدّم على المتصفح،
+     * ولو مش متثبت أو رفض الرابط بنرجع للمتصفح.
+     */
+    private val DOMAIN_APP = listOf(
+        "facebook.com" to "com.facebook.katana",
+        "fb.com" to "com.facebook.katana",
+        "youtube.com" to "com.google.android.youtube",
+        "youtu.be" to "com.google.android.youtube",
+        "play.google.com" to "com.android.vending",
+        "amazon." to "com.amazon.mShop.android.shopping",
+        "spotify.com" to "com.spotify.music",
+        "netflix.com" to "com.netflix.mediaclient",
+        "google.com/maps" to "com.google.android.apps.maps",
+        "maps.google.com" to "com.google.android.apps.maps",
+        "goo.gl/maps" to "com.google.android.apps.maps",
+        "instagram.com" to "com.instagram.android"
+    )
+
     private fun openUrl(ctx: Context, p: Planner.Plan): Res {
         var url = p.url.ifBlank { p.text }.trim()
         if (url.isEmpty()) return Res(false, "محتاج الرابط")
         if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+        // ١) التطبيق الأول لو الدومين معروف: ACTION_VIEW مقصود على الباكدج
+        val target = DOMAIN_APP.firstOrNull { url.contains(it.first, true) }?.second
+        if (target != null) {
+            val installed = runCatching { ctx.packageManager.getPackageInfo(target, 0) }.isSuccess
+            if (!installed) {
+                TomaLog.line("NEXTV", "app-first", "url=$url | pkg=$target | مش متثبت — متصفح")
+            } else {
+                val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    setPackage(target)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val fired = open(ctx, appIntent)
+                TomaLog.line("NEXTV", "app-first", "url=$url | pkg=$target | fired=$fired")
+                if (fired) {
+                    // الإثبات: الباكدج اللي قدام بقى هو المتوقع
+                    for (i in 0 until 4) {
+                        Thread.sleep(400)
+                        if (foregroundPkg() == target) {
+                            TomaLog.line("NEXTV", "url", "url=$url | app=$target | ${(i + 1) * 400}ms")
+                            return Res(true, "فتحت الرابط في ${target.substringAfterLast('.')}")
+                        }
+                    }
+                    TomaLog.line("NEXTV", "app-first", "url=$url | pkg=$target | ماجاش للمقدمة — متصفح")
+                }
+            }
+        }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         val handler = runCatching { ctx.packageManager.resolveActivity(intent, 0) }.getOrNull()
         TomaLog.line("NEXTV", "url-resolve", "url=$url | handler=${handler?.activityInfo?.packageName ?: "none"}")
