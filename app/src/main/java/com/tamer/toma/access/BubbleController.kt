@@ -444,20 +444,6 @@ object BubbleController {
         }
     }
 
-    /** اسم الخطوة بالعربي للشريط. */
-    private fun stepAr(kind: String): String = when (kind) {
-        "open_app" -> "فتح تطبيق"
-        "tap" -> "ضغط"
-        "type" -> "كتابة"
-        "scroll" -> "سكرول"
-        "back" -> "رجوع"
-        "home" -> "الرئيسية"
-        "swipe" -> "سحب"
-        "long_press" -> "ضغط مطوّل"
-        "wait" -> "انتظار"
-        else -> kind
-    }
-
     private fun updatePanel(ctx: Context) {
         val p = panel ?: return
         if (permSticky) return
@@ -489,16 +475,16 @@ object BubbleController {
         // سطر واحد صغير: الحالة + اللي سمعه
         val live = com.tamer.toma.live.LiveSession.isActive()
         val silentMs = if (live) com.tamer.toma.live.LiveSession.silentForMs() else 0L
-        val label = when {
-            com.tamer.toma.live.LiveSession.isReconnecting() -> "مستني النت"
-            live && silentMs > 5000L -> "مش سامعك"
-            st.busy && st.phase == "act" && st.step.isNotBlank() -> "بنفذ: " + stepAr(st.step)
-            st.busy && st.phase == "act" -> "بنفذ"
-            st.busy -> "بفكر"
-            com.tamer.toma.voice.VoiceController.isSpeaking() -> "برد"
-            st.listening || live -> "بسمع"
-            else -> ""
-        }
+        // الترتيب في BubbleLabel: التنفيذ بيغلب السكوت، والكلام بيغلب «مش سامعك».
+        val label = BubbleLabel.label(
+            reconnecting = com.tamer.toma.live.LiveSession.isReconnecting(),
+            busy = st.busy,
+            phase = st.phase,
+            step = st.step,
+            speaking = com.tamer.toma.voice.VoiceController.isSpeaking(),
+            live = live,
+            silentMs = silentMs
+        )
         val heardLine = st.heard.trim()
         val showHeard = heardLine.isNotBlank()
         val active = live || st.listening || st.busy || com.tamer.toma.voice.VoiceController.isSpeaking()
