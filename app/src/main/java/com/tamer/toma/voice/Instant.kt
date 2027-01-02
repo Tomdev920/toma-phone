@@ -328,7 +328,7 @@ object Instant {
         val openWord = OPEN_VERBS.firstOrNull { t == norm(it) || t.startsWith(norm(it) + " ") } ?: return null
         // «افتح لي أمازون» / «افتحلي أمازون»: كلمات الحشو بعد الفعل لازم تتشال
         var rest = t.removePrefix(norm(openWord)).trim()
-        for (filler in listOf("لي ", "لي", "لو ", "من ", "على ", "علي ", "في ")) {
+        for (filler in listOf("لي تطبيق ", "تطبيق ", "برنامج ", "لي ", "لي", "لو ", "من ", "على ", "علي ", "في ")) {
             if (rest.startsWith(filler)) rest = rest.removePrefix(filler).trim()
         }
         val target = rest.removePrefix("ال").trim()
