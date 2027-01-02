@@ -90,8 +90,6 @@ object AgentLoop {
         val apps = AppIndex.cached(appCtx).ifEmpty { AppIndex.all(ctx.packageManager) }
         AppIndex.refreshAsync(appCtx)
         var appsMode = "first"
-        // نفس الحركة على نفس العنصر مرتين في الأمر الواحد = ممنوع
-        val seenActions = HashSet<String>()
         var steps = 0
         var previousScreen = ""
         var diffLine = ""
@@ -231,7 +229,13 @@ object AgentLoop {
      * بتنفّذ سطور أوامر على الشاشة الحالية وبترجّع ملخص الشاشة بعدها.
      * ده اللي أداة Live بتنادي عليه — نفس المنفّذ بالظبط.
      */
-    suspend fun runLines(ctx: Context, lines: List<String>): String = withContext(Dispatchers.Default) {
+    suspend fun runLines(
+        ctx: Context,
+        lines: List<String>,
+        request: String = ""
+    ): String = withContext(Dispatchers.Default) {
+        // نفس الحركة على نفس العنصر مرتين في الأمر الواحد = ممنوع
+        val seenActions = HashSet<String>()
         val appCtx = ctx.applicationContext
         val svc = TomaAccessibilityService.instance
             ?: return@withContext "خدمة الوصول مش شغالة"

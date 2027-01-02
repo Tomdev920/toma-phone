@@ -347,6 +347,9 @@ object LiveSession {
 
     // ---------- نص أولًا (أسرع) ----------
 
+    /** آخر طلب قاله هو — بيستخدم في مطابقة المنتج قبل الدوس. */
+    @Volatile var lastUserRequest = ""
+
     /** الرد بييجي نص. الصوت بيتقال محليًا (TTS) بس لما الشاشة مقفولة أو التطبيق مش قدام. */
     @Volatile private var textOut = true
 
@@ -1660,6 +1663,7 @@ object LiveSession {
                     TomaLog.line("LIVE", "speak-once", "requested-by-voice")
                 }
                 heardText = (heardText + it)
+                LiveSession.lastUserRequest = heardText
                 TomaLog.line("LIVE", "heard", it.take(160))
                 com.tamer.toma.voice.VoiceRunner.setHeard(heardText.take(200))
                 // leadingOpen: نفس المطابق اللحظي وهو لسه بيتكلم
@@ -1965,7 +1969,11 @@ object LiveSession {
             toolBusy = true
             VoiceRunner.setPhase("act")
             val result = runCatching {
-                AgentLoop.runLines(ctx, lines.split("\n").map { it.trim() }.filter { it.isNotEmpty() })
+                AgentLoop.runLines(
+                    ctx,
+                    lines.split("\n").map { it.trim() }.filter { it.isNotEmpty() },
+                    request = LiveSession.lastUserRequest
+                )
             }.getOrElse { "فشل: ${it.javaClass.simpleName}" }
             toolBusy = false
             sendTextNext = true
