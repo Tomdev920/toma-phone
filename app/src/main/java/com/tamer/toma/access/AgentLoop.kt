@@ -424,26 +424,34 @@ object AgentLoop {
             }
             "close_app" -> {
                 val target = cmd.text.trim().ifBlank { s.currentPackage() }
-                var backs = 0
-                var pkg = s.currentPackage()
+                val start = s.currentPackage()
+                // الهدف مش قدامنا أصلاً: مفيش حاجة نقفلها، ومانقولش «تم»
+                if (start != target) {
+                    TomaLog.line("NAV", "close_app", "target=$target | not-foreground | front=$start")
+                    "«${target.substringAfterLast('.')}» مش في المقدمة — اللي قدامك ${start.substringAfterLast('.')}"
+                } else {
+                    var backs = 0
+                    var pkg = s.currentPackage()
                 while (backs < 4 && pkg == target) {
                     if (!s.goBack()) break
                     backs += 1
                     delay(420)
                     pkg = s.currentPackage()
                 }
-                var fallback = false
-                if (pkg == target) {
-                    fallback = true
-                    s.goHome()
-                    delay(600)
-                    pkg = s.currentPackage()
+                    var fallback = false
+                    if (pkg == target) {
+                        fallback = true
+                        s.goHome()
+                        delay(600)
+                        pkg = s.currentPackage()
+                    }
+                    TomaLog.line(
+                        "NAV", "close_app",
+                        "target=$target | backs=$backs | home-fallback=$fallback | after=$pkg"
+                    )
+                    // النجاح = الهدف مش في المقدمة، مش إن الباكدج اتغير وبس
+                    if (pkg == target) "لسه قدامك $target — مقدرتش أخرج منه" else null
                 }
-                TomaLog.line(
-                    "NAV", "close_app",
-                    "target=$target | backs=$backs | home-fallback=$fallback | after=$pkg"
-                )
-                if (pkg == target) "مقدرتش أخرج من $target" else null
             }
             "scroll" -> {
                 if (!s.scroll(cmd.args.firstOrNull() ?: "down")) "مقدرتش أعمل سكرول" else null
