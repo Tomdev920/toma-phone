@@ -233,8 +233,14 @@ class TomaAccessibilityService : AccessibilityService() {
     @Volatile private var lastGestureTag = ""
     @Volatile private var lastGestureAt = 0L
 
+    @Volatile private var gestureBusyUntil = 0L
+
     private fun dispatch(gesture: GestureDescription, tag: String): Boolean {
+        // جستشر فوق جستشر = إلغاء. بنستنى اللي في الجو يخلص الأول
+        val wait = gestureBusyUntil - android.os.SystemClock.uptimeMillis()
+        if (wait > 0 && wait < 600) runCatching { Thread.sleep(wait + 20) }
         val started = android.os.SystemClock.uptimeMillis()
+        gestureBusyUntil = started + 900
         val prevTag = lastGestureTag
         val sincePrev = if (lastGestureAt == 0L) -1L else started - lastGestureAt
         lastGestureTag = tag
