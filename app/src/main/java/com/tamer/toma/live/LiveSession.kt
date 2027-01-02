@@ -1362,7 +1362,7 @@ object LiveSession {
                                                         .put(
                                                             "verb",
                                                             JSONObject().put("type", "STRING")
-                                                                .put("enum", JSONArray(com.tamer.toma.access.MoveLoop.ALL_NAMES))
+                                                                .put("enum", JSONArray(com.tamer.toma.access.MoveLoop.allNames()))
                                                                 .put("description", "اسم الحركة من القاموس")
                                                         )
                                                         .put(
@@ -1967,5 +1967,7 @@ object LiveSession {
           volume_mute, brightness_up, brightness_down, torch_on, torch_off, mobile_data, screenshot,
           camera_capture, close_app.
           استخدميها لما الطلب يبقى واحد منها بالظبط؛ وأي حاجة تانية بـrun زي ما هو.
+        - للتسجيل من شاشته: capture_start <اسم الحركة> لما يقول «سجّل حركة كذا»،
+          وcapture_stop لما يقول «خلص التسجيل». بعدها الحركة المسجّلة بتبقى اسم في move.
     """.trimIndent()
 }

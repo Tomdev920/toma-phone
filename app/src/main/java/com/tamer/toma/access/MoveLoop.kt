@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.provider.ContactsContract
 import android.provider.Settings
 import com.tamer.toma.data.AppIndex
+import com.tamer.toma.data.RecipeStore
 import com.tamer.toma.data.TomaLog
 import com.tamer.toma.voice.VoiceRunner
 import kotlinx.coroutines.Dispatchers
@@ -106,21 +107,42 @@ object MoveLoop {
     /** الحركة المسمّاة → سطر واحد للّوج. */
     private fun show(verb: String, arg: String): String = if (arg.isBlank()) verb else "$verb $arg"
 
-    /** كل الأسماء المقبولة في أداة move: الحركات البدائية + الوصفات. */
-    val ALL_NAMES: List<String> = VERBS + MoveRecipes.IDS
+    /** أوامر التسجيل — بتتنادى من أداة move. */
+    private val CAPTURE_VERBS = listOf("capture_start", "capture_stop")
+
+    /** كل الأسماء المقبولة في أداة move: الحركات البدائية + الوصفات + المسجّلة. */
+    fun allNames(): List<String> = VERBS + MoveRecipes.IDS + CAPTURE_VERBS + RecipeStore.ids()
 
     /** تنفيذ حركة واحدة بالتحقق. لو الاسم وصفة، بتروح لـ[MoveRecipes]. */
     suspend fun run(ctx: Context, verbRaw: String, argRaw: String): Result = withContext(Dispatchers.Default) {
         val id = verbRaw.trim().lowercase()
         if (id in VERBS) return@withContext runPrimitive(ctx, id, argRaw)
-        val recipe = MoveRecipes.byId(id)
+        if (id == "capture_start") {
+            return@withContext Result(true, Capture.start(ctx, argRaw.trim()), false)
+        }
+        if (id == "capture_stop") {
+            return@withContext Result(true, Capture.stop(ctx), false)
+        }
+        MoveRecipes.byId(id)?.let { recipe ->
+            val out = MoveRecipes.run(ctx, recipe, argRaw.trim())
+            return@withContext Result(out.ok, out.text, !out.ok)
+        }
+        // وصفة اتسجلت من شاشته: خطواتها بأسماء العناصر
+        val recorded = RecipeStore.get(id)
             ?: return@withContext Result(
                 false,
-                "«$id» مش من القاموس ولا وصفة معروفة. المسموح: ${ALL_NAMES.joinToString(", ")}",
+                "«$id» مش من القاموس ولا وصفة معروفة. المسموح: ${allNames().joinToString(", ")}",
                 false
             )
-        val out = MoveRecipes.run(ctx, recipe, argRaw.trim())
-        Result(out.ok, out.text, !out.ok)
+        for (step in recorded.steps) {
+            val r = runPrimitive(ctx, step.move, step.arg)
+            if (!r.ok) {
+                TomaLog.line("MOVE", "recipe-fail", "$id | step=${step.move} ${step.arg} | ${r.text.take(50)}")
+                return@withContext Result(false, r.text, true)
+            }
+        }
+        TomaLog.line("MOVE", "recipe", "$id | recorded=${recorded.steps.size} | ok=true")
+        Result(true, "تم: $id (${recorded.steps.size} خطوة)", false)
     }
 
     /** الحركة البدائية بالتحقق (الوصفات بتناديها خطوة خطوة). */
