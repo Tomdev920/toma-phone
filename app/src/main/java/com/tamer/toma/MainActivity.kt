@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -30,6 +31,8 @@ import com.tamer.toma.access.TomaAccessibilityService
 import com.tamer.toma.data.CommandLog
 import com.tamer.toma.data.Planner
 import com.tamer.toma.data.TomaLog
+import com.tamer.toma.ui.TomaHomeScreen
+import com.tamer.toma.ui.TomaMood
 import com.tamer.toma.voice.VoiceController
 import com.tamer.toma.voice.VoiceRunner
 import com.tamer.toma.data.Prefs
@@ -58,7 +61,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(color = Bg, modifier = Modifier.fillMaxSize()) {
-                        HomeScreen()
+                        TomaRoot()
                     }
                 }
             }
@@ -114,8 +117,63 @@ class MainActivity : ComponentActivity() {
 
 private val a11yTick = mutableStateOf(0)
 
+/**
+ * الشاشة الرئيسية الجديدة (تصميم تومة) والإعدادات ورا زر «الإعدادات».
+ * مفيش منطق هنا: نفس استدعاءات الجلسة والإعدادات اللي كانت في الشاشة القديمة.
+ */
 @Composable
-private fun HomeScreen() {
+private fun TomaRoot() {
+    val ctx = LocalContext.current
+    var showSettings by remember { mutableStateOf(false) }
+    val vstate = VoiceRunner.state.value
+
+    // ضغطة الفقاعة = نفس مسار التشغيل القديم بالحرف: إذن المايك وبعدها تبديل الجلسة
+    val micPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) com.tamer.toma.voice.VoiceLoop.toggle(ctx)
+    }
+
+    // وضع التحكم: نفس الإعداد المخزّن (Prefs.continuous) — مفيش حالة جديدة مخترعة
+    var fullControl by remember { mutableStateOf(Prefs.continuous(ctx)) }
+
+    // الحالة بتتقرا من حالة الجلسة الحالية نفسها
+    val mood = when {
+        vstate.busy || vstate.phase == "act" -> TomaMood.EXECUTING
+        vstate.phase == "think" -> TomaMood.THINKING
+        vstate.listening -> TomaMood.LISTENING
+        else -> TomaMood.SLEEPING
+    }
+
+    BackHandler(enabled = showSettings) { showSettings = false }
+
+    if (showSettings) {
+        SettingsScreen(onBack = { showSettings = false })
+    } else {
+        TomaHomeScreen(
+            mood = mood,
+            fullControl = fullControl,
+            onBubbleTap = {
+                val ok = androidx.core.content.ContextCompat.checkSelfPermission(
+                    ctx, android.Manifest.permission.RECORD_AUDIO
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (!ok) {
+                    micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                } else {
+                    com.tamer.toma.voice.VoiceLoop.toggle(ctx)
+                }
+            },
+            onModeChange = { on ->
+                fullControl = on
+                Prefs.setContinuous(ctx, on)
+            },
+            onSettings = { showSettings = true }
+        )
+    }
+}
+
+@Composable
+private fun SettingsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val tick by a11yTick
@@ -171,7 +229,14 @@ private fun HomeScreen() {
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(24.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onBack() }) { Text("رجوع", color = AccentDeep, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.weight(1f))
+            Text("الإعدادات", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(56.dp))
+        }
+        Spacer(Modifier.height(10.dp))
         Text("تومة", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Ink)
         Text(
             "بتشوف الشاشة وتنفّذ طلبك — مش بتخمّن",
