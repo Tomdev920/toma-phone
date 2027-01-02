@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import com.tamer.toma.data.TomaLog
 
 /**
  * صورة الشاشة بأرقام على كل عنصر قابل للدوس (set-of-mark).
