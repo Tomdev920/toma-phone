@@ -63,7 +63,7 @@ fun TomaSegmented(
     // العنصر الأول (٠) على اليمين في RTL وعلى الشمال في LTR.
     // الكبسولة بتتحسب بإحداثيات LTR (٠ = شمال)، فالخانة = (آخر − الاختيار) في RTL، والاختيار في LTR.
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val slot = (if (rtl) (n - 1 - index) else index).toFloat()
+    val slot = SegMath.slot(index, n, rtl).toFloat()
     val slide by animateFloatAsState(
         targetValue = slot,
         animationSpec = spring(
@@ -85,12 +85,12 @@ fun TomaSegmented(
             .padding(6.dp)
             .onSizeChanged { trackPx = it.width }
     ) {
-        val cell = trackPx / n
+        val (leftPx, cell) = SegMath.capsule(trackPx, n, index, rtl)
         if (cell > 0) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Box(
                     Modifier
-                        .offset { IntOffset((cell * slide).roundToInt(), 0) }
+                        .offset { IntOffset((leftPx + (cell * (slide - slot))).roundToInt(), 0) }
                         .width(with(density) { cell.toDp() })
                         .height(46.dp)
                         .clip(RoundedCornerShape(50))
