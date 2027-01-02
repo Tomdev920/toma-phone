@@ -649,12 +649,6 @@ object BubbleController {
 
         // النافذة بتتحط على مقاس البطل مرة واحدة، والحركة كلها scale + translation على الفيو:
         // مفيش resize ولا layout في كل فريم — أرخص حاجة على جهاز بطيء.
-        val heroLp = WindowManager.LayoutParams(lp)
-        heroLp.width = heroW
-        heroLp.height = heroH
-        heroLp.x = heroX
-        heroLp.y = heroY
-
         val k = smallW.toFloat() / heroW
         val dx = (smallX + smallW / 2f) - (heroX + heroW / 2f)
         val dy = (smallY + smallH / 2f) - (heroY + heroH / 2f)
