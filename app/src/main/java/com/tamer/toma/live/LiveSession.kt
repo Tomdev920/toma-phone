@@ -51,6 +51,9 @@ object LiveSession {
     private const val BARGE_PEAK = 4000
     // أقل قمة تتحسب كلام. تحته = سكوت. مش بوابة: الصوت بيتبعت دايمًا، دي للمعلومة بس.
     private const val SILENCE_PEAK = 600
+
+    /** قد إيه سكوت قبل ما الفقاعة تقول «مش سامعك». */
+    private const val SILENT_LABEL_MS = 5000L
     private const val STREAM_END_SILENCE_MS = 500L
     // كام فريم متتالي فوق حد الصوت قبل ما نعتبره كلام (الفريم ~100ms)
     private const val SPEECH_FRAMES_MIN = 3
@@ -209,13 +212,28 @@ object LiveSession {
     /** كام مللي ثانية من غير صوت مسموع — للفقاعة. */
     fun silentForMs(): Long {
         if (!active.get() || !ready) return 0L
+        // وقت ما تومة بتتكلم مفيش كلام من المستخدم — السكوت هنا مش عيب، والفقاعة بتقول «برد».
+        if (speaking) return 0L
         val base = if (lastAudibleAt > 0L) lastAudibleAt else sessionOpenedAt
         if (base == 0L) return 0L
-        return System.currentTimeMillis() - base
+        // نفس الساعة اللي بيتكتب بيها lastAudibleAt وsessionOpenedAt (elapsedRealtime).
+        // currentTimeMillis هنا كان بيرجّع فرق فلكي، فالفقاعة كانت تقول «مش سامعك» على طول.
+        val ms = SystemClock.elapsedRealtime() - base
+        if (ms > SILENT_LABEL_MS && !silentLogged) {
+            silentLogged = true
+            TomaLog.line("PANEL", "silent", "raw=$lastRawPeak | ms=$ms")
+        }
+        return ms
     }
 
     /** آخر مرة القمة كانت مسموعة — الفقاعة بتقول «مش سامعك» لو عدّى وقت. */
     @Volatile var lastAudibleAt = 0L
+
+    /** آخر قمة خام، للّوج بس. */
+    @Volatile private var lastRawPeak = 0
+
+    /** كتبنا PANEL | silent في الجلسة دي؟ عشان اللوج ما يتكررش كل تِك. */
+    @Volatile private var silentLogged = false
 
     /** بيرجّع رسالة خطأ بالعربي، أو null لو الجلسة فتحت. */
     fun start(ctx: Context): String? {
@@ -246,6 +264,9 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         sessionOpenedAt = SystemClock.elapsedRealtime()
+        lastAudibleAt = 0L
+        lastRawPeak = 0
+        silentLogged = false
         speechBlockedLogged = false
         micMuted = 0L
         gatedFrames = 0L
@@ -631,7 +652,13 @@ object LiveSession {
                     }
                     // مفيش بوابة ومفيش أرضية: كل فريم بيرجع من الريكوردر بيتبعت.
                     // السيرفر هو اللي بيقرر بداية ونهاية الكلام. القمة للمعلومة بس.
-                    if (gPeak > 0) lastAudibleAt = now
+                    // «سمعت» = قمة خام فوق حد السكوت. gPeak مع مكسب x3 كان تقريبًا دايمًا > 0
+                    // فالمؤقّت كان بيتصفّر كل فريم والفقاعة عمرها ما تقول «مش سامعك».
+                    lastRawPeak = peak
+                    if (peak >= SILENCE_PEAK) {
+                        lastAudibleAt = now
+                        silentLogged = false
+                    }
                     val b64 = Base64.encodeToString(pcmOut, Base64.NO_WRAP)
                     val blob = JSONObject()
                         .put("mimeType", "audio/pcm;rate=$MIC_RATE")
@@ -900,6 +927,9 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         sessionOpenedAt = SystemClock.elapsedRealtime()
+        lastAudibleAt = 0L
+        lastRawPeak = 0
+        silentLogged = false
         speechBlockedLogged = false
         micMuted = 0L
         gatedFrames = 0L
