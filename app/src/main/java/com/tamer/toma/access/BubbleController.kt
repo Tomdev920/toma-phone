@@ -44,6 +44,8 @@ object BubbleController {
     private var pendingCenter: android.graphics.Point? = null
     /** فقاعة واحدة: نفس النافذة بحجم البطل والتطبيق في المقدمة، وبحجمها العادي وهو ورا. */
     private var heroMode = false
+    /** الأنيميشن خلص على الحالة الحالية؟ */
+    private var heroSettled = false
     private var heroAnim: Runnable? = null
     /** مكان الفقاعة العادي (الصغير) قبل ما تكبر — بنرجع له. */
     private var floatX = -1
@@ -640,6 +642,11 @@ object BubbleController {
             main.post { runCatching { setHero(service, hero, animate) } }
             return
         }
+        // نفس الحالة المطلوبة: مفيش إعادة أنيميشن. النداءات المتكررة كانت بتعمل رجّة
+        if (heroMode == hero && heroSettled) {
+            TomaLog.line("BUBBLE", "hero-skip", "hero=$hero | already")
+            return
+        }
         heroMode = hero
         val v = view
         val lp = params
@@ -691,6 +698,7 @@ object BubbleController {
         v.animate().cancel()
 
         if (!animate) {
+            heroSettled = true
             lp.width = heroW; lp.height = heroH; lp.x = heroX; lp.y = heroY
             if (!hero) { lp.width = smallW; lp.height = smallH; lp.x = smallX; lp.y = smallY }
             runCatching { manager.updateViewLayout(v, lp) }
@@ -713,12 +721,14 @@ object BubbleController {
         v.translationX = fromDx; v.translationY = fromDy
         TomaLog.line("BUBBLE", "hero-start", "hero=$hero | ${heroW}x$heroH → scale=$toScale")
 
+        heroSettled = false
         v.animate()
             .scaleX(toScale).scaleY(toScale)
             .translationX(toDx).translationY(toDy)
             .setDuration(200L)
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
             .withEndAction {
+                heroSettled = true
                 if (!hero) {
                     // نقلة واحدة أخيرة لحدود النافذة الحقيقية، وبعدها الشكل زي ما هو
                     lp.width = smallW; lp.height = smallH; lp.x = smallX; lp.y = smallY

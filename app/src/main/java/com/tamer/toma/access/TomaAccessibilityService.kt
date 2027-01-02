@@ -227,8 +227,19 @@ class TomaAccessibilityService : AccessibilityService() {
      * تحديث مكان اللوحة طول ما هو في الجو. إعادة تخطيط نافذة الأوفرلاي كل 60ms
      * كانت بتلغي الجستشرات الطويلة على سامسونج.
      */
+    /** عدد الجستشرات اللي اتنفّذت فعلاً — بيتستخدم للتأكد إن الدوسة حصلت مش اتقالت. */
+    @Volatile var gestureCount = 0L
+        private set
+    @Volatile private var lastGestureTag = ""
+    @Volatile private var lastGestureAt = 0L
+
     private fun dispatch(gesture: GestureDescription, tag: String): Boolean {
         val started = android.os.SystemClock.uptimeMillis()
+        val prevTag = lastGestureTag
+        val sincePrev = if (lastGestureAt == 0L) -1L else started - lastGestureAt
+        lastGestureTag = tag
+        lastGestureAt = started
+        gestureCount += 1
         val cb = object : GestureResultCallback() {
             override fun onCompleted(g: GestureDescription?) {
                 TomaLog.line("GEST", "done", "$tag | ${android.os.SystemClock.uptimeMillis() - started}ms")
@@ -236,7 +247,11 @@ class TomaAccessibilityService : AccessibilityService() {
             }
 
             override fun onCancelled(g: GestureDescription?) {
-                TomaLog.line("GEST", "cancel", "$tag | ${android.os.SystemClock.uptimeMillis() - started}ms")
+                TomaLog.line(
+                    "GEST", "cancel",
+                    "$tag | ${android.os.SystemClock.uptimeMillis() - started}ms | " +
+                        "prev=$prevTag | sincePrev=${sincePrev}ms"
+                )
                 runCatching { BubbleController.gestureEnded() }
             }
         }
