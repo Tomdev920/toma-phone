@@ -252,9 +252,7 @@ object LiveSession {
     data class ToolCall(
         val id: String,
         val name: String,
-        val lines: String,
-        val verb: String,
-        val arg: String
+        val lines: String
     )
 
     /** كام مللي ثانية من غير صوت مسموع — للفقاعة. */
@@ -1351,42 +1349,6 @@ object LiveSession {
                                                 )
                                                 .put("required", JSONArray().put("lines"))
                                         )
-                                ).put(
-                                    JSONObject()
-                                        .put("name", "move")
-                                        // BLOCKING: الحركة تتنفّذ وتتحقق قبل ما يكمّل كلامه
-                                        .put("behavior", "BLOCKING")
-                                        .put(
-                                            "description",
-                                            "حركة واحدة مسمّاة من قاموس مقفول، وبتتحقق بعدها. " +
-                                                "مفيش إحداثيات هنا خالص: الدوس باسم العنصر اللي على الشاشة. " +
-                                                "استخدمها بس لما الحركة تكون من القاموس وإنت واثق منها؛ " +
-                                                "أي حاجة تانية (خطوات كتير، صياغة، حاجة مش في القاموس) " +
-                                                "روح لـrun زي ما هو."
-                                        )
-                                        .put(
-                                            "parameters",
-                                            JSONObject()
-                                                .put("type", "OBJECT")
-                                                .put(
-                                                    "properties",
-                                                    JSONObject()
-                                                        .put(
-                                                            "verb",
-                                                            JSONObject().put("type", "STRING")
-                                                                .put("enum", JSONArray(com.tamer.toma.access.MoveLoop.allNames()))
-                                                                .put("description", "اسم الحركة من القاموس")
-                                                        )
-                                                        .put(
-                                                            "arg",
-                                                            JSONObject().put("type", "STRING")
-                                                                .put(
-                                                                    "description",
-                                                                    "وسيط الحركة: اسم/باكدج التطبيق، اسم الحد، النص، up/down، قسم الإعدادات"
-                                                                )
-                                                        )
-                                                )
-                                                .put("required", JSONArray().put("verb"))
                                         )
                                 )
                             )
@@ -1526,7 +1488,6 @@ object LiveSession {
                     actionMode = false
                     // نوبة جديدة من المستخدم: الطريق المسمّى يرجع يشتغل لو كان وقف،
                     // والتكرار اللي فات مش تكرار للطلب الجديد
-                    com.tamer.toma.access.MoveLoop.reset()
                     LiveSession.resetDedupe()
                     armedUntil = SystemClock.elapsedRealtime() + 3000
                     TomaLog.line("LIVE", "arm", "peak=$armedPeak | speaking=$speaking")
@@ -1672,26 +1633,11 @@ object LiveSession {
                         TomaLog.line("LIVE", "tool-skip-cancelled", cid)
                         continue
                     }
-                    val args = c.optJSONObject("args")
-                    validCalls.add(
-                        ToolCall(
-                            id = cid,
-                            name = cname,
-                            lines = args?.optString("lines").orEmpty(),
-                            verb = args?.optString("verb").orEmpty(),
-                            arg = args?.optString("arg").orEmpty()
-                        )
-                    )
+                    val lines = c.optJSONObject("args")?.optString("lines").orEmpty()
+                    validCalls.add(ToolCall(cid, cname, lines))
                 }
                 if (validCalls.isEmpty()) return
-                // البوابة بتشوف الحركات المسمّاة كمان: اسم العنصر بيدخل نفس فحص الكلمات الخطرة
-                val allLines = validCalls.joinToString("\n") {
-                    if (it.name == "move") {
-                        if (it.verb == "tap" || it.verb == "type" || it.verb == "open_contact") "tap ${it.arg}" else it.verb
-                    } else {
-                        it.lines
-                    }
-                }
+                val allLines = validCalls.joinToString("\n") { it.lines }
                 TomaLog.line("LIVE", "tool", "calls=${validCalls.size} | ${allLines.take(80)}")
                 if (LiveSession.firstActionAt == 0L) {
                     LiveSession.firstActionAt = SystemClock.elapsedRealtime() - LiveSession.openAt
@@ -1727,34 +1673,7 @@ object LiveSession {
                 }
                 LiveSession.actionMode = true
                 LiveSession.flushOut()
-                if (validCalls.any { it.name == "move" }) {
-                    // طريق الحركات المسمّاة: كل حركة لوحدها، والتحقق بعدها.
-                    LiveSession.enqueueMoves(ctx, validCalls) { results ->
-                        val frameStart = SystemClock.elapsedRealtime()
-                        val frameBytes = LiveSession.pushScreenNow()
-                        val frameMs = SystemClock.elapsedRealtime() - frameStart
-                        TomaLog.line("BENCH", "live-frame", "frame_ms=$frameMs | kb=${"%.1f".format(frameBytes / 1024.0)}")
-                        val responses = JSONArray()
-                        validCalls.forEach { c ->
-                            if (c.id.isBlank() || c.id !in LiveSession.cancelledToolCallIds) {
-                                responses.put(
-                                    JSONObject().put("id", c.id).put("name", c.name)
-                                        .put("response", JSONObject().put("result", results[c.id].orEmpty()))
-                                )
-                            }
-                        }
-                        if (responses.length() > 0 && id == LiveSession.sockId) {
-                            val resp = JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses))
-                            runCatching { webSocket.send(resp.toString()) }
-                        }
-                        TomaLog.line(
-                            "LIVE", "move-done",
-                            "calls=${responses.length()} | ${results.values.joinToString(" / ").take(80)}"
-                        )
-                        VoiceRunner.setPhase("listen")
-                    }
-                } else {
-                    LiveSession.enqueueLines(ctx, allLines) { result ->
+                LiveSession.enqueueLines(ctx, allLines) { result ->
                         val frameStart = SystemClock.elapsedRealtime()
                         val frameBytes = LiveSession.pushScreenNow()
                         val frameMs = SystemClock.elapsedRealtime() - frameStart
@@ -1838,41 +1757,6 @@ object LiveSession {
      * التنفيذ على ثريد واحد لوحده: الاستماع والترانسكريبت ما بيقفوش،
      * والأوامر بتتصف في طابور واحد أمر ورا التاني.
      */
-    /**
-     * طريق الحركات المسمّاة: كل نداء بيتنفّذ لوحده. move → [com.tamer.toma.access.MoveLoop]،
-     * وrun → الطريق القديم زي ما هو. بيرجّع نص لكل نداء بالـid بتاعه.
-     */
-    fun enqueueMoves(
-        ctx: Context,
-        calls: List<ToolCall>,
-        onDone: (Map<String, String>) -> Unit
-    ) {
-        execScope.launch {
-            toolBusy = true
-            VoiceRunner.setPhase("act")
-            val out = LinkedHashMap<String, String>()
-            for (c in calls) {
-                if (c.id.isNotBlank() && c.id in cancelledToolCallIds) continue
-                val text = if (c.name == "move") {
-                    com.tamer.toma.access.MoveLoop.run(ctx, c.verb, c.arg).text
-                } else {
-                    runCatching {
-                        AgentLoop.runLines(
-                            ctx,
-                            c.lines.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                        )
-                    }.getOrElse { "فشل: ${it.javaClass.simpleName}" }
-                }
-                out[c.id] = text
-            }
-            toolBusy = false
-            sendTextNext = true
-            forceFrame = true
-            VoiceRunner.setPhase("listen")
-            onDone(out)
-        }
-    }
-
     fun enqueueLines(
         ctx: Context,
         lines: String,
@@ -1981,13 +1865,5 @@ object LiveSession {
         - لو هتفتحي يوتيوب أو جوجل وتبحثي جواهم، استخدمي open_link المباشر لنتائج البحث بدل خطوات متعددة.
         - متقوليش إنك عملت حاجة قبل ما الأداة ترجّع إنها اتعملت.
         - بعد التنفيذ اسكتي إلا لو فيه خطأ أو سؤال توضيحي قصير جدًا.
-        - فيه كمان أداة move لحركة واحدة من قاموس مقفول:
-          open_app, open_contact, tap, type, enter, scroll, back, home, close_keyboard, open_settings
-          ووصفات جاهزة: wifi_on, wifi_off, bluetooth_on, bluetooth_off, volume_up, volume_down,
-          volume_mute, brightness_up, brightness_down, torch_on, torch_off, mobile_data, screenshot,
-          camera_capture, close_app.
-          استخدميها لما الطلب يبقى واحد منها بالظبط؛ وأي حاجة تانية بـrun زي ما هو.
-        - للتسجيل من شاشته: capture_start <اسم الحركة> لما يقول «سجّل حركة كذا»،
-          وcapture_stop لما يقول «خلص التسجيل». بعدها الحركة المسجّلة بتبقى اسم في move.
     """.trimIndent()
 }

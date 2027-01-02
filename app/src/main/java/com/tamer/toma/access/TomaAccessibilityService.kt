@@ -64,20 +64,6 @@ class TomaAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-            // وضع التسجيل: كل دوسة بتتحفظ باسم عنصرها
-            if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && Capture.recording()) {
-                val label = runCatching {
-                    val n = event?.source ?: return@runCatching ""
-                    val t = n.text?.toString().orEmpty()
-                    val d = n.contentDescription?.toString().orEmpty()
-                    when {
-                        t.isNotBlank() -> t
-                        d.isNotBlank() -> d
-                        else -> n.viewIdResourceName?.substringAfterLast('/').orEmpty()
-                    }
-                }.getOrDefault("")
-                if (label.isNotBlank()) Capture.noteClick(pkg, label)
-            }
         }.onFailure { TomaLog.line("A11Y", "event-error", (it.message ?: "").take(100)) }
     }
 
@@ -388,13 +374,6 @@ class TomaAccessibilityService : AccessibilityService() {
         }
         return null
     }
-
-    /** الكيبورد مفتوح دلوقتي؟ (نافذة IME نشطة) */
-    fun isImeVisible(): Boolean = runCatching {
-        windows.any {
-            it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.isActive
-        }
-    }.getOrDefault(false)
 
     fun goBack(): Boolean =
         runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)

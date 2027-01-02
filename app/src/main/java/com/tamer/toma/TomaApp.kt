@@ -23,8 +23,6 @@ class TomaApp : Application() {
         // الفهرس من القرص فورًا، والتحديث في الخلفية
         com.tamer.toma.data.AppIndex.cached(this)
         com.tamer.toma.data.AppIndex.refreshAsync(this)
-        // الوصفات المسجّلة من شاشته
-        com.tamer.toma.data.RecipeStore.init(this)
         TomaLog.line("APP", "start", "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     }
 
