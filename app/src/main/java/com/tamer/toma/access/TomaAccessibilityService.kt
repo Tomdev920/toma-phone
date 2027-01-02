@@ -557,7 +557,11 @@ class TomaAccessibilityService : AccessibilityService() {
      */
     private fun resolvePackage(raw: String): String? {
         val apps = installedApps()
-        if (apps.isEmpty()) return null
+        if (apps.isEmpty()) {
+            TomaLog.line("APPS", "resolve", "from=$raw | الفهرس فاضي — مش هقدر أطابق")
+            return null
+        }
+        TomaLog.line("APPS", "resolve-try", "from=$raw | index=${apps.size}")
         val lower = raw.lowercase()
         val norm = normalize(raw)
 
@@ -576,7 +580,16 @@ class TomaAccessibilityService : AccessibilityService() {
         val byLabel = apps.firstOrNull { normalize(it.second) == norm }
             ?: apps.firstOrNull { it.second.isNotBlank() && norm.length >= 3 && normalize(it.second).startsWith(norm) }
         byLabel?.let { return hit(it.first, "label") }
-        // ٥) الأقرب: باكدج ناقص أو زيادة حرفين
+        // ٥) جزء من الباكدج أو من الاسم: الموديل بيخمّن «net.instapay.eg» والتطبيق اسمه غير كده
+        val segs = raw.split('.', '/', ' ', '_').filter { it.length >= 4 }
+            .map { normalize(it) }
+            .filter { it.length >= 4 && it !in setOf("com", "android", "net", "org", "app", "mobile") }
+        for (seg in segs) {
+            val hitBySeg = apps.firstOrNull { normalize(it.first).contains(seg) }
+                ?: apps.firstOrNull { normalize(it.second).contains(seg) }
+            if (hitBySeg != null) return hit(hitBySeg.first, "segment:$seg")
+        }
+        // ٦) الأقرب: باكدج ناقص أو زيادة حرفين
         val near = apps
             .map { it to edit(normalize(it.first), norm) }
             .filter { (_, d) -> d in 1..3 && norm.length >= 8 }
