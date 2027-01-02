@@ -393,6 +393,9 @@ object DirectActions {
     /** آخر اقتراحات لما الاسم ما يتلاقاش — بتتعرض في الرد بدل «مش لاقي» وخلاص. */
     @Volatile private var suggestions: List<String> = emptyList()
 
+    /** أكتر من حد اتطابق بنفس الطبقة — بنسأل بدل ما نخمّن. */
+    @Volatile private var ambiguous: List<String> = emptyList()
+
     /** توحيد الاسم: من غير إيموجي ولا تشكيل، وألف ويا وتاء مربوطة متساويين. */
     private fun normName(s: String): String {
         val t = StringBuilder()
@@ -438,7 +441,24 @@ object DirectActions {
         if (digits.length >= 5) return digits to true
         if (!has(ctx, Manifest.permission.READ_CONTACTS)) return raw to false
 
-        // ١) بحث أندرويد المباشر
+        val all = allContacts(ctx)
+        val people = all.map { TomaNames.Person(it.first, it.second) }
+
+        // ١) تطابق تام بعد التطبيع (ومعاه كلمات القرابة) — من غير أي تخمين
+        when (val m = TomaNames.instant(raw, people)) {
+            is TomaNames.Match.One -> {
+                TomaLog.line("CONTACT", "hit", "tier=${m.tier} | variant='${m.variant}' | '${m.name}' → ${m.number}")
+                return m.number to true
+            }
+            is TomaNames.Match.Many -> {
+                ambiguous = m.names
+                TomaLog.line("CONTACT", "ambiguous", "tier=${m.tier} | q='$raw' | names=${m.names.take(3)}")
+                return null
+            }
+            TomaNames.Match.None -> {}
+        }
+
+        // ٢) بحث أندرويد المباشر — زي ما كان، بعد الطبقة الفورية
         val uri = Uri.withAppendedPath(
             ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI,
             Uri.encode(raw)
@@ -451,33 +471,49 @@ object DirectActions {
             )?.use { c ->
                 if (c.moveToFirst()) {
                     val num = c.getString(0)?.filter { it.isDigit() || it == '+' }
-                    if (!num.isNullOrBlank()) return num to true
+                    if (!num.isNullOrBlank()) {
+                        TomaLog.line("CONTACT", "hit", "tier=android-filter | q='$raw' → $num")
+                        return num to true
+                    }
                 }
             }
         }.onFailure { TomaLog.line("CONTACTS", "filter-failed", "${it.message ?: ""}") }
 
-        // ٢) مطابقة موحّدة على كل الأسماء: ماما = Mama❤️ بعد شيل الإيموجي والتشكيل
-        val target = normName(raw)
-        val all = allContacts(ctx)
-        all.firstOrNull { normName(it.first) == target }?.let {
-            TomaLog.line("CONTACTS", "exact", "'${it.first}' → ${it.second}")
-            return it.second to true
+        // ٣) طبقات التسامح: هيكل الحروف (أحمد = Ahmed) وبعدها الاحتواء
+        when (val m = TomaNames.resolve(raw, people)) {
+            is TomaNames.Match.One -> {
+                TomaLog.line("CONTACT", "hit", "tier=${m.tier} | variant='${m.variant}' | '${m.name}' → ${m.number}")
+                return m.number to true
+            }
+            is TomaNames.Match.Many -> {
+                ambiguous = m.names
+                TomaLog.line("CONTACT", "ambiguous", "tier=${m.tier} | q='$raw' | names=${m.names.take(3)}")
+                return null
+            }
+            TomaNames.Match.None -> {}
         }
-        all.firstOrNull {
-            val n = normName(it.first)
-            n.isNotEmpty() && (n.contains(target) || target.contains(n))
-        }?.let {
-            TomaLog.line("CONTACTS", "contains", "'${it.first}' → ${it.second}")
-            return it.second to true
-        }
+
         suggestions = all.map { it.first }.distinct().take(3)
-        TomaLog.line("CONTACTS", "miss", "q='$raw' | norm='$target' | total=${all.size} | near=$suggestions")
+        TomaLog.line(
+            "CONTACT", "miss",
+            "q='$raw' | norm='${TomaNames.normalize(raw)}' | skel='${TomaNames.skeleton(raw)}' | " +
+                "total=${all.size} | near=$suggestions"
+        )
         return raw to false
     }
 
+    /** سؤال الاختيار لما يبقى فيه أكتر من حد بنفس الاسم. */
+    private fun askWhich(question: String): String {
+        val names = ambiguous.distinct().take(3).joinToString("، ")
+        return "في أكتر من حد بالاسم ده: $names — $question؟"
+    }
+
     private fun call(ctx: Context, p: Planner.Plan): Res {
-        val found = resolveNumber(ctx, p) ?: return Res(false, "محتاج رقم أو اسم حد أتصل بيه")
-        val (num, resolved) = found
+        ambiguous = emptyList()
+        val found = resolveNumber(ctx, p)
+        if (ambiguous.isNotEmpty()) return Res(false, askWhich("أكلم مين"))
+        val f = found ?: return Res(false, "محتاج رقم أو اسم حد أتصل بيه")
+        val (num, resolved) = f
         if (!resolved && num.any { it.isLetter() }) {
             need(ctx, Manifest.permission.READ_CONTACTS)?.let { return it }
             val near = suggestions.joinToString("، ")
@@ -512,8 +548,11 @@ object DirectActions {
     private fun sendSms(ctx: Context, p: Planner.Plan): Res {
         val text = p.text.ifBlank { p.title }
         if (text.isBlank()) return Res(false, "محتاج نص الرسالة")
-        val found = resolveNumber(ctx, p) ?: return Res(false, "محتاج رقم أو اسم حد أبعتله")
-        val (num, resolved) = found
+        ambiguous = emptyList()
+        val found = resolveNumber(ctx, p)
+        if (ambiguous.isNotEmpty()) return Res(false, askWhich("أبعت لمين"))
+        val f = found ?: return Res(false, "محتاج رقم أو اسم حد أبعتله")
+        val (num, resolved) = f
         if (!resolved && num.any { it.isLetter() }) {
             need(ctx, Manifest.permission.READ_CONTACTS)?.let { return it }
             val near = suggestions.joinToString("، ")

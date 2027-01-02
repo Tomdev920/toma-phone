@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.AlarmClock
 import com.tamer.toma.data.AppIndex
+import com.tamer.toma.data.TomaNames
 import com.tamer.toma.data.TomaLog
 
 /**
@@ -135,6 +136,42 @@ object Instant {
         return prev[b.length]
     }
 
+    // ---------- جهات الاتصال للطبقة الفورية ----------
+
+    @Volatile private var peopleCache: List<TomaNames.Person> = emptyList()
+    @Volatile private var peopleAt = 0L
+    private const val PEOPLE_TTL_MS = 5 * 60_000L
+
+    /** أسماء وأرقام جهات الاتصال، بكاش دقايق — بتتنادى بس لما الجملة تبقى «اتصل بـ…». */
+    private fun people(ctx: Context): List<TomaNames.Person> {
+        val now = System.currentTimeMillis()
+        if (peopleCache.isNotEmpty() && now - peopleAt < PEOPLE_TTL_MS) return peopleCache
+        if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return emptyList()
+        val out = ArrayList<TomaNames.Person>()
+        runCatching {
+            ctx.contentResolver.query(
+                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null, null, null
+            )?.use { c ->
+                while (c.moveToNext() && out.size < 3000) {
+                    val name = c.getString(0)?.trim().orEmpty()
+                    val num = c.getString(1)?.filter { it.isDigit() || it == '+' }.orEmpty()
+                    if (name.isNotEmpty() && num.length >= 5) out.add(TomaNames.Person(name, num))
+                }
+            }
+        }.onFailure { TomaLog.line("CONTACT", "instant-query-failed", "${it.message ?: ""}") }
+        peopleCache = out
+        peopleAt = now
+        TomaLog.line("CONTACT", "instant-cache", "n=${out.size}")
+        return out
+    }
+
     /** بيطابق نص واحد؛ بيرجع null لو مش واثق — وبعدها الموديل هو اللي يتصرف. */
     fun match(ctx: Context, raw: String): Hit? {
         val t = norm(raw)
@@ -163,6 +200,27 @@ object Instant {
         if (call != null) {
             val num = call.groupValues[1].replace(" ", "")
             return Hit("call", num, "بفتح الاتصال بـ$num")
+        }
+
+        // اتصال باسم من جهات الاتصال — الطبقة الفورية بس: تام أو كلمة قرابة، مفيش تخمين
+        Regex("^(?:اتصل ب|اتصل علي|اتصللي علي|اتصللي|كلمني علي|كلمني|كلم|رن علي|رن|call) (.+)$").find(t)?.let { m ->
+            val who = m.groupValues[1].trim()
+            if (who.isNotBlank() && who.none { it.isDigit() }) {
+                when (val hit = TomaNames.instant(who, people(ctx))) {
+                    is TomaNames.Match.One -> {
+                        TomaLog.line(
+                            "CONTACT", "instant",
+                            "tier=${hit.tier} | variant='${hit.variant}' | '${hit.name}' → ${hit.number}"
+                        )
+                        return Hit("call", hit.number, "بكلم ${hit.name}")
+                    }
+                    is TomaNames.Match.Many -> {
+                        // أكتر من حد بنفس الاسم: منخمّنش — الموديل هو اللي يسأل
+                        TomaLog.line("CONTACT", "ambiguous-instant", "q='$who' | names=${hit.names.take(3)}")
+                    }
+                    TomaNames.Match.None -> {}
+                }
+            }
         }
 
         // مؤقت: «مؤقت ٥ دقايق»
