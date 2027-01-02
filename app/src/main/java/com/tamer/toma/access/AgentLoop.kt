@@ -231,6 +231,9 @@ object AgentLoop {
      */
     /** كلام تامر نفسه في الطلب الحالي — أي اسم اتصال لازم يكون منه. */
     @Volatile private var spokenRequest: String = ""
+    /** نتيجة آخر أمر: نجح؟ ونوعه — الادّعاء بيتحاسب على الفعل نفسه مش على النوبة. */
+    @Volatile var lastRunOk: Boolean = false
+    @Volatile var lastRunKind: String = ""
 
     suspend fun runLines(
         ctx: Context,
@@ -308,6 +311,8 @@ object AgentLoop {
             val actStart = android.os.SystemClock.uptimeMillis()
             com.tamer.toma.voice.VoiceRunner.setStep(cmd.kind)
             val err = execute(appCtx, svc, cmd, elements)
+            lastRunOk = err == null
+            lastRunKind = cmd.kind
             val actTook = android.os.SystemClock.uptimeMillis() - actStart
             actTotalMs += actTook
             TomaLog.line("ACT", cmd.kind, "live | ${actTook}ms | ${err ?: "ok"}")
