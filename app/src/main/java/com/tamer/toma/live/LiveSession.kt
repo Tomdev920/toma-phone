@@ -162,6 +162,13 @@ object LiveSession {
     @Volatile private var lastSkipReason = ""
     @Volatile private var encodedFor = 0
     @Volatile private var encodedJpeg: ByteArray? = null
+    /** سطر لكل شانك صوت — للتشخيص بس، مقفول. */
+    private const val DEBUG_CHUNK_LOGS = false
+
+    /** نوع آخر فريم من السيرفر وعدد مراته ورا بعض — بنلخصهم بدل سطر لكل فريم. */
+    @Volatile private var lastFrameKind = ""
+    @Volatile private var lastFrameRun = 0
+
     @Volatile private var sentChunks = 0L
     @Volatile private var sentBytes = 0L
     @Volatile private var sendLoggedAt = 0L
@@ -313,6 +320,8 @@ object LiveSession {
         speaking = false
         playbackEndsAt = 0L
         sessionOpenedAt = SystemClock.elapsedRealtime()
+        lastFrameKind = ""
+        lastFrameRun = 0
         lastAudibleAt = 0L
         lastRawPeak = 0
         silentLogged = false
@@ -744,7 +753,10 @@ object LiveSession {
                             )
                         }
                         sentChunks += 1
-                        TomaLog.line("LIVE", "send", "bytes=${pcmOut.size} | total=$sentChunks")
+                        // مش بنكتب سطر لكل شانك — بيغرق اللوج. التفصيل خلف العلم، والملخص كل ثانية.
+                        if (DEBUG_CHUNK_LOGS) {
+                            TomaLog.line("LIVE", "send-chunk", "bytes=${pcmOut.size} | total=$sentChunks")
+                        }
                         // طاقة حقيقية عدّت البوابة في الدور ده
                         if (!energySeen) {
                             // أول صوت في الدور: نبدأ قراءة الشاشة بدل ما نستنى آخر الجملة
@@ -1447,7 +1459,15 @@ object LiveSession {
                 o.optJSONObject("serverContent") != null -> "serverContent"
                 else -> "other:${o.keys().asSequence().toList()}"
             }
-            TomaLog.line("LIVE", "frame", "#$frames | $kind | ${text.length}B")
+            if (kind != lastFrameKind) {
+                if (lastFrameRun > 1) {
+                    TomaLog.line("LIVE", "frames", "$lastFrameKind x$lastFrameRun")
+                }
+                lastFrameKind = kind
+                lastFrameRun = 0
+                TomaLog.line("LIVE", "frame", "#$frames | $kind | ${text.length}B")
+            }
+            lastFrameRun += 1
             if (o.has("setupComplete")) {
                 ready = true
                 TomaLog.line("LIVE", "setup-complete", "${SystemClock.elapsedRealtime() - LiveSession.openAt}ms من الفتح")

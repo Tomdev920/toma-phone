@@ -152,7 +152,7 @@ object MoveLoop {
         if (verb !in VERBS) {
             return@withContext Result(
                 false,
-                "«$verb» مش من القاموس. المسموح: ${ALL_NAMES.joinToString(", ")}",
+                "«$verb» مش من القاموس. المسموح: ${allNames().joinToString(", ")}",
                 false
             )
         }
@@ -391,7 +391,7 @@ object MoveLoop {
         elements: List<UiElement>
     ): String? = when (verb) {
         "open_app" -> {
-            val pkg = resolvePackage(ctx, arg) ?: return "مش لاقي تطبيق اسمه «$arg»"
+            val pkg = resolvePackage(ctx, arg) ?: return missingAppText(ctx, arg)
             if (!s.launchPackage(pkg)) "مقدرتش أفتح $pkg" else null
         }
         "open_contact" -> openContact(ctx, arg)
@@ -435,6 +435,41 @@ object MoveLoop {
         apps.firstOrNull { norm(it.label) == want }?.let { return it.pkg }
         apps.firstOrNull { norm(it.label).contains(want) || want.contains(norm(it.label)) }?.let { return it.pkg }
         return null
+    }
+
+    /**
+     * التطبيق مش لاقي مطابقة بالاسم: «مش متسطّب» حاجة، و«متسطّب باسم تاني» حاجة تانية.
+     * بنجيب أقرب الأسماء من فهرس التطبيقات عشان يختار، بدل رسالة واحدة مبهمة.
+     */
+    private fun missingAppText(ctx: Context, arg: String): String {
+        val want = norm(arg)
+        val apps = AppIndex.cached(ctx).ifEmpty { AppIndex.all(ctx.packageManager) }
+        val near = apps
+            .map { it.label to norm(it.label) }
+            .filter { (_, n) -> n.isNotBlank() && (n.contains(want) || want.contains(n) || close(n, want)) }
+            .map { it.first }
+            .distinct()
+            .take(3)
+        return if (near.isEmpty()) {
+            TomaLog.line("MOVE", "app-missing", "q='$arg' | total=${apps.size} | near=0")
+            "مفيش تطبيق اسمه «$arg» متسطّب على الموبايل"
+        } else {
+            TomaLog.line("MOVE", "app-near", "q='$arg' | near=$near")
+            "مفيش تطبيق اسمه «$arg» بالظبط، بس فيه: ${near.joinToString("، ")} — هو ده اللي تقصده؟"
+        }
+    }
+
+    /** مسافة حروف صغيرة: «بياز» قريبة من «Piaaz» بعد التطبيع اللاتيني. */
+    private fun close(a: String, b: String): Boolean {
+        if (a.length < 3 || b.length < 3) return false
+        val sa = com.tamer.toma.data.TomaNames.skeleton(a)
+        val sb = com.tamer.toma.data.TomaNames.skeleton(b)
+        if (sa.isNotEmpty() && sb.isNotEmpty() && (sa.contains(sb) || sb.contains(sa))) return true
+        if (kotlin.math.abs(a.length - b.length) > 3) return false
+        var diff = 0
+        val n = minOf(a.length, b.length)
+        for (i in 0 until n) if (a[i] != b[i]) diff += 1
+        return diff <= 2
     }
 
     private fun launcherPackage(ctx: Context): String? = runCatching {
