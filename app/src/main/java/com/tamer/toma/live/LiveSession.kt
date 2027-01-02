@@ -1692,7 +1692,6 @@ object LiveSession {
                         }
                         TomaLog.line("LIVE", "tool-done", "calls=${responses.length()} | result=${result.take(60)}")
                         VoiceRunner.setPhase("listen")
-                    }
                 }
             }
         }
