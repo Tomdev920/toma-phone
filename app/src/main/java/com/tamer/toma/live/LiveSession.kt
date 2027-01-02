@@ -47,8 +47,6 @@ object LiveSession {
     private const val OUT_RATE = 24_000
     private const val FRAME_BYTES = 3200 // ~100ms @16k mono PCM16
     private const val MIC_GAIN = 3.0
-    /** القمة اللي المكسب بيستهدفها بعد المعالجة. */
-    private const val TARGET_PEAK = 19_000
     /** قمة تعني إنه بيتكلم فعلًا وسط رد تومة. */
     private const val BARGE_PEAK = 4000
     /** تحت الرقم ده الفريم سكوت مش كلام. */
@@ -128,7 +126,6 @@ object LiveSession {
     @Volatile private var rollingMax = 0
     @Volatile private var zeroSince = 0L
     @Volatile private var raw5Max = 0
-    @Volatile private var gainLoggedAt = 0L
     @Volatile private var preferredInput: android.media.AudioDeviceInfo? = null
     private var deviceCallback: android.media.AudioDeviceCallback? = null
     @Volatile private var zeroReported = false
@@ -572,32 +569,21 @@ object LiveSession {
                         firstChunkLogged = true
                         TomaLog.line("LIVE", "mic-first", "bytes=$n | rate=$MIC_RATE | fmt=PCM16")
                     }
-                    // مكسب تكييفي مع ليميتر ناعم: بنرفع لحد ما القمة توصل ~١٩٠٠٠،
-                    // وبعدين tanh بيمنع أي وصول للسقف بدل القص الحاد اللي كان بيشرّش الصوت.
+                    // بندي المايك مكسب برمجي: المستوى الخام على أجهزة كتير بيفضل 5% من المدى
+                    // فالـVAD مش شايف كلام. المكسب بيتظبط كل ثانية حسب القمة، وبيلزق عند الحد.
                     var peak = 0
+                    val pcmOut = ByteArray(n)
                     var i = 0
                     while (i + 1 < n) {
                         val v = ((buf[i].toInt() and 0xFF) or (buf[i + 1].toInt() shl 8)).toShort().toInt()
                         val a = if (v < 0) -v else v
                         if (a > peak) peak = a
+                        var scaled = (v * gain).toInt()
+                        if (scaled > 32767) scaled = 32767
+                        if (scaled < -32768) scaled = -32768
+                        pcmOut[i] = (scaled and 0xFF).toByte()
+                        pcmOut[i + 1] = ((scaled shr 8) and 0xFF).toByte()
                         i += 2
-                    }
-                    // مكسب ثابت لكل بافر، محسوب من قمته
-                    val applied = if (peak < 400) 1.0
-                        else (TARGET_PEAK.toDouble() / peak).coerceIn(1.0, MIC_GAIN)
-                    val pcmOut = ByteArray(n)
-                    var j = 0
-                    while (j + 1 < n) {
-                        val v = ((buf[j].toInt() and 0xFF) or (buf[j + 1].toInt() shl 8)).toShort().toInt()
-                        val x = v * applied / 32768.0
-                        // tanh ناعم: بيقرب من 1 ومش بيوصلها أبدًا
-                        val y = kotlin.math.tanh(x * 1.4) / kotlin.math.tanh(1.4)
-                        var out = (y * 32000.0).toInt()
-                        if (out > 32000) out = 32000
-                        if (out < -32000) out = -32000
-                        pcmOut[j] = (out and 0xFF).toByte()
-                        pcmOut[j + 1] = ((out shr 8) and 0xFF).toByte()
-                        j += 2
                     }
                     var gPeak = 0
                     var gi = 0
@@ -608,16 +594,9 @@ object LiveSession {
                         gi += 2
                     }
                     if (gPeak > micPeak) micPeak = gPeak
-                    if (now - gainLoggedAt >= 1000) {
-                        gainLoggedAt = now
-                        TomaLog.line(
-                            "MIC", "gain",
-                            "raw=$peak | applied=x${String.format(java.util.Locale.US, "%.2f", applied)} | out=$gPeak"
-                        )
-                    }
                     if (peak > raw5Max) raw5Max = peak
                     if (now - micLoggedAt >= 5000) {
-                        TomaLog.line("MIC", "read", "n=$n | raw-peak=$peak")
+                        TomaLog.line("MIC", "read", "n=$n | raw-peak=$peak | gain=x${fmtGain()}")
                         TomaLog.line("MIC", "raw5", "max=$raw5Max | gain=0")
                         raw5Max = 0
                         micLoggedAt = now
@@ -898,7 +877,7 @@ object LiveSession {
         saidText = ""
         noReplyLogged = false
         fieldSwitched = false
-        audioField = false
+        audioField = true
         openAt = 0L
         speechEndedAt = 0L
         // أي أداة جاية من الجلسة الميتة بتترمي، مش بتتنفّذ على شاشة اتغيرت
