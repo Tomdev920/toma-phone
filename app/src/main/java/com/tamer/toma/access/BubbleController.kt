@@ -611,7 +611,7 @@ object BubbleController {
         val lp = params
         val manager = wm
         if (v == null || lp == null || manager == null) {
-            TomaLog.line("BUBBLE", "hero-wait", "hero=$hero | مفيش نافذة — هتتظبط لما تتعمل")
+            TomaLog.line("BUBBLE", "hero-wait", "hero=$hero | مفيش نافذة")
             return
         }
         val density = runCatching { manager.currentWindowMetrics.density }
@@ -634,57 +634,73 @@ object BubbleController {
         val smallW = (84 * density).toInt()
         val smallH = (64 * density).toInt()
 
-        val fromW = lp.width
-        val fromH = lp.height
-        val fromX = lp.x
-        val fromY = lp.y
+        val heroX = (screenW - heroW) / 2
+        val heroY = (top + ((screenH - top - bottom) * 0.42f).toInt() - heroH / 2).coerceAtLeast(top)
+        if (floatX < 0) { floatX = if (hero) lp.x else lp.x; floatY = if (hero) lp.y else lp.y }
+        val (smallX, smallY) = BubbleMath.clamp(
+            savedX = if (floatX >= 0) floatX else screenW - smallW - 12,
+            savedY = if (floatY >= 0) floatY else (screenH * 0.55f).toInt(),
+            screenW = screenW, screenH = screenH,
+            size = smallW, sizeH = smallH,
+            topInset = top, bottomInset = bottom,
+            defaultX = screenW - smallW - 12,
+            defaultY = (screenH * 0.55f).toInt()
+        )
 
-        val (toW, toH, toX, toY) = if (hero) {
-            if (floatX < 0) { floatX = lp.x; floatY = lp.y }
-            val x = (screenW - heroW) / 2
-            val y = (top + ((screenH - top - bottom) * 0.42f).toInt() - heroH / 2)
-                .coerceAtLeast(top)
-            Quad(heroW, heroH, x, y)
-        } else {
-            val sx = if (floatX >= 0) floatX else screenW - smallW - 12
-            val sy = if (floatY >= 0) floatY else (screenH * 0.55f).toInt()
-            val (cx, cy) = BubbleMath.clamp(
-                savedX = sx, savedY = sy,
-                screenW = screenW, screenH = screenH,
-                size = smallW, sizeH = smallH,
-                topInset = top, bottomInset = bottom,
-                defaultX = screenW - smallW - 12,
-                defaultY = (screenH * 0.55f).toInt()
-            )
-            Quad(smallW, smallH, cx, cy)
-        }
+        // النافذة بتتحط على مقاس البطل مرة واحدة، والحركة كلها scale + translation على الفيو:
+        // مفيش resize ولا layout في كل فريم — أرخص حاجة على جهاز بطيء.
+        val heroLp = WindowManager.LayoutParams(lp)
+        heroLp.width = heroW
+        heroLp.height = heroH
+        heroLp.x = heroX
+        heroLp.y = heroY
+
+        val k = smallW.toFloat() / heroW
+        val dx = (smallX + smallW / 2f) - (heroX + heroW / 2f)
+        val dy = (smallY + smallH / 2f) - (heroY + heroH / 2f)
 
         heroAnim?.let { main.removeCallbacks(it) }
+        v.animate().cancel()
+
         if (!animate) {
-            lp.width = toW; lp.height = toH; lp.x = toX; lp.y = toY
+            lp.width = heroW; lp.height = heroH; lp.x = heroX; lp.y = heroY
+            if (!hero) { lp.width = smallW; lp.height = smallH; lp.x = smallX; lp.y = smallY }
             runCatching { manager.updateViewLayout(v, lp) }
-            TomaLog.line("BUBBLE", "hero", "hero=$hero | ${toW}x$toH @($toX,$toY)")
+            v.scaleX = 1f; v.scaleY = 1f; v.translationX = 0f; v.translationY = 0f
+            TomaLog.line("BUBBLE", "hero", "hero=$hero | ${lp.width}x${lp.height} @(${lp.x},${lp.y})")
             return
         }
-        val steps = 14
-        var i = 0
-        val run = object : Runnable {
-            override fun run() {
-                i += 1
-                val t = i.toFloat() / steps
-                val e = t * t * (3f - 2f * t)   // smoothstep
-                lp.width = (fromW + (toW - fromW) * e).toInt()
-                lp.height = (fromH + (toH - fromH) * e).toInt()
-                lp.x = (fromX + (toX - fromX) * e).toInt()
-                lp.y = (fromY + (toY - fromY) * e).toInt()
-                runCatching { manager.updateViewLayout(v, lp) }
-                if (i < steps) main.postDelayed(this, 18) else {
-                    TomaLog.line("BUBBLE", "hero", "hero=$hero | ${toW}x$toH @($toX,$toY)")
+
+        // نبدأ من الحالة اللي هو فيها بصريًا
+        val fromScale = if (hero) k else 1f
+        val toScale = if (hero) 1f else k
+        val fromDx = if (hero) dx else 0f
+        val toDx = if (hero) 0f else dx
+        val fromDy = if (hero) dy else 0f
+        val toDy = if (hero) 0f else dy
+
+        lp.width = heroW; lp.height = heroH; lp.x = heroX; lp.y = heroY
+        runCatching { manager.updateViewLayout(v, lp) }
+        v.scaleX = fromScale; v.scaleY = fromScale
+        v.translationX = fromDx; v.translationY = fromDy
+        TomaLog.line("BUBBLE", "hero-start", "hero=$hero | ${heroW}x$heroH → scale=$toScale")
+
+        v.animate()
+            .scaleX(toScale).scaleY(toScale)
+            .translationX(toDx).translationY(toDy)
+            .setDuration(200L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
+            .withEndAction {
+                if (!hero) {
+                    // نقلة واحدة أخيرة لحدود النافذة الحقيقية، وبعدها الشكل زي ما هو
+                    lp.width = smallW; lp.height = smallH; lp.x = smallX; lp.y = smallY
+                    runCatching { manager.updateViewLayout(v, lp) }
+                    v.scaleX = 1f; v.scaleY = 1f
+                    v.translationX = 0f; v.translationY = 0f
                 }
+                TomaLog.line("BUBBLE", "hero", "hero=$hero | ${lp.width}x${lp.height} @(${lp.x},${lp.y})")
             }
-        }
-        heroAnim = run
-        main.post(run)
+            .start()
     }
 
     private data class Quad(val w: Int, val h: Int, val x: Int, val y: Int)
