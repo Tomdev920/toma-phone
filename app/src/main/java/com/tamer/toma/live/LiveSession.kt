@@ -322,6 +322,10 @@ object LiveSession {
     /** كام مللي ثانية من غير صوت مسموع — للفقاعة. */
     fun silentForMs(): Long {
         if (!active.get() || !ready) return 0L
+        // لسه مفيش ولا فريم من المايك: مفيش حكم على السكوت أصلًا.
+        // الساعة كانت بتبدأ من لحظة فتح الجلسة، فالسطر كان بيتكتب قبل أول فريم
+        // والأرضية بتقرا صفر — «مش سامعك» من غير ما يكون فيه حاجة تتقاس.
+        if (micChunks == 0L) return 0L
         // وقت ما تومة بتتكلم مفيش كلام من المستخدم — السكوت هنا مش عيب، والفقاعة بتقول «برد».
         if (speaking) return 0L
         val base = if (lastAudibleAt > 0L) lastAudibleAt else sessionOpenedAt
@@ -331,7 +335,7 @@ object LiveSession {
         val ms = SystemClock.elapsedRealtime() - base
         if (ms > SILENT_LABEL_MS && !silentLogged) {
             silentLogged = true
-            TomaLog.line("PANEL", "silent", "raw=$lastRawPeak | floor=$noiseFloor | ms=$ms")
+            TomaLog.line("PANEL", "silent", "raw=$lastRawPeak | floor=$noiseFloor | mic=$micChunks | ms=$ms")
         }
         return ms
     }
@@ -2055,17 +2059,26 @@ object LiveSession {
         "ايوه", "ايوة", "ايوا", "أيوه", "أيوة", "اه", "أه", "آه", "نعم", "تمام", "ماشي",
         "موافق", "اكد", "أكد", "نفذ", "نفّذ", "اتفضل", "يلا", "اكمل", "أكمل",
         "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "confirm", "approved",
-        "go ahead", "do it", "go", "correct"
+        "go ahead", "do it", "go", "correct",
+        // طبيعي إنه يقول كده: «أكدت لك» وقف عند البوابة لحد ما انتهت
+        "اكدت", "أكدت", "اكيد", "أكيد", "مؤكد", "متمم", "تمم", "تمام كده", "ماشي كده",
+        "نفذها", "نفّذها", "اعملها", "اعملها", "اعمله", "اعملو", "يلا اعمل", "يلا نعمل",
+        "confirmed", "yes do it", "go for it", "do that", "approve"
     )
 
     private val GATE_YES = setOf(
         "ايوه", "ايوة", "ايوا", "أيوه", "أيوة", "اه", "أه", "آه", "نعم", "تمام", "ماشي",
         "اتفضل", "يلا", "اكمل", "أكمل", "موافق", "اكد", "أكد", "نفذ", "نفّذ",
-        "ok", "okay", "yes", "yeah", "yep", "yup", "sure", "confirm", "go", "approved"
+        "ok", "okay", "yes", "yeah", "yep", "yup", "sure", "confirm", "go", "approved",
+        "اكدت", "أكدت", "اكيد", "أكيد", "مؤكد", "متمم", "تمم", "نفذها", "اعملها", "اعمله",
+        "اعملو", "confirmed", "approve"
     )
     private val GATE_NO = setOf(
         "لا", "لأ", "لاء", "بلاش", "مش", "كنسل", "الغاء", "إلغاء", "استنى", "استني",
-        "بطل", "خلاص", "no", "nope", "cancel", "stop", "never", "not"
+        "بطل", "خلاص", "no", "nope", "cancel", "stop", "never", "not",
+        // «بلاش» و«سيبها» و«متعملهاش» = رفض صريح، مش سكوت
+        "سيبها", "سيبو", "متعملهاش", "ماتعملهاش", "متعملهوش", "مش عايز", "مش عاوز",
+        "لا شكرا", "مش دلوقتي", "بعدين", "dont", "don t", "no thanks", "skip", "skip it"
     )
 
     /**

@@ -449,16 +449,53 @@ class TomaAccessibilityService : AccessibilityService() {
     fun launchPackage(pkg: String): Boolean {
         val clean = pkg.trim()
         if (clean.isEmpty()) return false
-        val li = runCatching { packageManager.getLaunchIntentForPackage(clean) }.getOrNull()
+        // الموديل بيبعت الباكدج بحروف صغيرة/ناقصة: بنطابقه على المثبّت، وبعدين على اسم التطبيق.
+        // فرق حرف واحد ماينفعش يكون الفرق بين إنه يشتغل وإنه يعتذر.
+        val real = resolvePackage(clean) ?: clean
+        if (real != clean) TomaLog.line("ACT", "pkg-resolve", "$clean → $real")
+        val li = runCatching { packageManager.getLaunchIntentForPackage(real) }.getOrNull()
         if (li != null) {
             li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             return runCatching { startActivity(li); true }.getOrDefault(false)
         }
         val main = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
-            setPackage(clean)
+            setPackage(real)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching { startActivity(main); true }.getOrDefault(false)
     }
+
+    /** حروف صغيرة، وبعدين اسم التطبيق. بيرجّع الباكدج الحقيقي أو null. */
+    private fun resolvePackage(raw: String): String? {
+        val installed = runCatching {
+            packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).map { it.activityInfo.packageName }.distinct()
+        }.getOrDefault(emptyList())
+        if (installed.isEmpty()) return null
+        val lower = raw.lowercase()
+        installed.firstOrNull { it.lowercase() == lower }?.let { return it }
+        // باكدج ناقص/زيادة: البادئة كفاية لو الشكل شكل باكدج
+        if (raw.contains('.') && !raw.contains(' ')) {
+            installed.firstOrNull { it.lowercase().startsWith(lower) }?.let { return it }
+            installed.firstOrNull { lower.startsWith(it.lowercase()) }?.let { return it }
+        }
+        // آخر حل: اسم التطبيق زي ما هو مكتوب على الجهاز
+        val want = labelKey(raw)
+        if (want.length >= 3) {
+            installed.firstOrNull { pkg ->
+                val l = labelKey(
+                    runCatching {
+                        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                    }.getOrDefault("")
+                )
+                l.isNotEmpty() && (l == want || l.startsWith(want))
+            }?.let { return it }
+        }
+        return null
+    }
+
+    private fun labelKey(s: String): String =
+        s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "").trim()
 }

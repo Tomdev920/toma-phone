@@ -42,6 +42,27 @@ object Instant {
         Triple("telegram web", "https://web.telegram.org", "تيليجرام ويب")
     )
 
+    /**
+     * نفس الاسم بالعربي والإنجليزي. تطبيق أمازون اسمه على الجهاز «Amazon»
+     * والطلب «افتح أمازون» — من غير الخريطة دي المطابقة بتفشل وينط على الموقع.
+     */
+    private val NAME_PAIRS = listOf(
+        "امازون" to "amazon", "يوتيوب" to "youtube", "واتساب" to "whatsapp",
+        "فيسبوك" to "facebook", "انستجرام" to "instagram", "تيليجرام" to "telegram",
+        "جيميل" to "gmail", "جوجل" to "google", "نون" to "noon", "جوميا" to "jumia",
+        "خرايط" to "maps", "خرائط" to "maps", "تيك توك" to "tiktok", "سناب" to "snapchat",
+        "نتفليكس" to "netflix", "سبوتيفاي" to "spotify", "اومبرا" to "opera"
+    )
+
+    /** الأسماء التانية لنفس التطبيق (عربي ↔ إنجليزي). */
+    private fun otherNames(t: String): List<String> = NAME_PAIRS.flatMap { (ar, en) ->
+        when {
+            norm(ar) == t -> listOf(norm(en))
+            norm(en) == t -> listOf(norm(ar))
+            else -> emptyList()
+        }
+    }
+
     /** أوامر الجملة الكاملة: مطابقة الجملة كلها بس، عشان الطلب المتعدد ما يتخطفش. */
     private val QUICK: Map<String, List<String>> = mapOf(
         "stop" to listOf("stop", "stop it", "cancel", "never mind", "abort", "وقف", "اوقف", "الغي", "كنسل", "خلاص", "ستوب"),
@@ -306,12 +327,18 @@ object Instant {
         TELEPORT[rawTarget]?.let { return Hit("teleport", rawTarget, "فتحت $rawTarget") }
         TELEPORT[target]?.let { return Hit("teleport", target, "فتحت $target") }
 
-        // ١) تطبيق مثبّت
-        val apps = runCatching { AppIndex.cached(ctx) }.getOrDefault(emptyList())
-        val exact = apps.firstOrNull { norm(it.label) == target }
-            ?: apps.firstOrNull { norm(it.label).startsWith(target) && target.length >= 3 }
-            ?: apps.filter { target.length >= 4 && dist(norm(it.label), target) <= 1 }
-                .minByOrNull { dist(norm(it.label), target) }
+        // ١) تطبيق مثبّت — الفهرس ممكن يكون فاضي (أول تشغيل)، فبنمسحه على طول
+        // بدل ما نطيح على الموقع والتطبيق قدامنا على الشاشة
+        var apps = runCatching { AppIndex.cached(ctx) }.getOrDefault(emptyList())
+        if (apps.isEmpty()) {
+            apps = runCatching { AppIndex.all(ctx.packageManager) }.getOrDefault(emptyList())
+            if (apps.isNotEmpty()) TomaLog.line("INSTANT", "app-scan", "count=${apps.size} | الفهرس كان فاضي")
+        }
+        val names = (listOf(target) + otherNames(target)).distinct()
+        val exact = apps.firstOrNull { norm(it.label) in names }
+            ?: apps.firstOrNull { a -> names.any { it.length >= 3 && norm(a.label).startsWith(it) } }
+            ?: apps.filter { a -> names.any { it.length >= 4 && dist(norm(a.label), it) <= 1 } }
+                .minByOrNull { a -> names.minOf { dist(norm(a.label), it) } }
             // مطابقة على الهيكل: بتغطي «وتساب/واتساب/وتس اب/whats»
             ?: run {
                 val ts = skel(target)
