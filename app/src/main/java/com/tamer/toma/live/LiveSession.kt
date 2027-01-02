@@ -255,6 +255,53 @@ object LiveSession {
         val lines: String
     )
 
+    // ---------- مطابقة جهات الاتصال لبوابة التأكيد ----------
+
+    @Volatile private var contactCache: List<com.tamer.toma.data.TomaNames.Person> = emptyList()
+    @Volatile private var contactCacheAt = 0L
+    private const val CONTACT_TTL_MS = 5 * 60_000L
+
+    private fun peopleSnapshot(): List<com.tamer.toma.data.TomaNames.Person> {
+        val now = SystemClock.elapsedRealtime()
+        if (contactCache.isNotEmpty() && now - contactCacheAt < CONTACT_TTL_MS) return contactCache
+        val ctx = appCtx ?: return emptyList()
+        if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return emptyList()
+        val out = ArrayList<com.tamer.toma.data.TomaNames.Person>()
+        runCatching {
+            ctx.contentResolver.query(
+                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                ), null, null, null
+            )?.use { c ->
+                while (c.moveToNext() && out.size < 3000) {
+                    val name = c.getString(0)?.trim().orEmpty()
+                    val num = c.getString(1)?.filter { it.isDigit() || it == '+' }.orEmpty()
+                    if (name.isNotEmpty() && num.length >= 5) {
+                        out.add(com.tamer.toma.data.TomaNames.Person(name, num))
+                    }
+                }
+            }
+        }.onFailure { TomaLog.line("GATE", "contacts-failed", "${it.message ?: ""}") }
+        contactCache = out
+        contactCacheAt = now
+        return out
+    }
+
+    /** اتصال بلا تأكيد: رقم صريح، أو اسم مطابق تمامًا/كلمة قرابة عند حد واحد بس. */
+    private fun exactCallTarget(raw: String): Boolean {
+        val t = raw.trim()
+        if (t.isEmpty()) return false
+        val digits = t.filter { it.isDigit() || it == '+' }
+        if (digits.length >= 5) return true
+        val people = peopleSnapshot()
+        if (people.isEmpty()) return false
+        return com.tamer.toma.data.TomaNames.instant(t, people) is com.tamer.toma.data.TomaNames.Match.One
+    }
+
     /** كام مللي ثانية من غير صوت مسموع — للفقاعة. */
     fun silentForMs(): Long {
         if (!active.get() || !ready) return 0L
@@ -1839,7 +1886,15 @@ object LiveSession {
     fun dangerousVerb(lines: String): String? {
         for (raw in lines.split("\n")) {
             val cmd = com.tamer.toma.data.CommandLine.parse(raw) ?: continue
-            if (cmd.kind in DANGEROUS_VERBS) return cmd.kind
+            if (cmd.kind in DANGEROUS_VERBS) {
+                // اتصال باسم مطابق تمامًا (أو رقم صريح) وواحد بس → مفيش تأكيد.
+                // التأكيد بيفضل لما الاسم قريب مش مطابق، أو فيه أكتر من حد بنفس الطبقة.
+                if (cmd.kind == "call" && exactCallTarget(cmd.text)) {
+                    TomaLog.line("GATE", "skip", "call | exact | ${cmd.text.take(30)}")
+                    continue
+                }
+                return cmd.kind
+            }
             if (cmd.kind == "tap" || cmd.kind == "long_press") {
                 val tokens = cmd.label.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
                 val hit = tokens.firstOrNull { it in DANGEROUS_WORDS }
