@@ -326,7 +326,8 @@ object AgentLoop {
         return when (cmd.kind) {
             "tap" -> {
                 val el = elements.getOrNull(cmd.index) ?: return "العنصر ${cmd.index} مش موجود على الشاشة"
-                if (!s.tapElement(cmd.index)) "مقدرتش أضغط على «${el.label}»" else null
+                // مش بندوس على صورة لو فيه اسم: بنختار الاسم/الصف، ونتأكد بعد الدوس
+                TapLearn.tap(ctx, s, elements, cmd.index, cmd.label.ifBlank { el.label })
             }
             "long_press" -> {
                 val el = elements.getOrNull(cmd.index) ?: return "العنصر ${cmd.index} مش موجود على الشاشة"
