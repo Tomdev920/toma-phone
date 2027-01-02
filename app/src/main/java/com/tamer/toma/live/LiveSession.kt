@@ -134,6 +134,8 @@ object LiveSession {
     private var focusRequest: android.media.AudioFocusRequest? = null
     @Volatile private var speechEndedAt = 0L
     @Volatile var useRealtimeConfig = true
+    @Volatile var resumeAt = 0L
+    @Volatile private var freshTried = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var switchedToMic = false
     @Volatile private var toolBusy = false
     @Volatile private var lastFrameHash = 0
@@ -154,7 +156,7 @@ object LiveSession {
     @Volatile private var sentBytes = 0L
     @Volatile private var sendLoggedAt = 0L
     @Volatile private var sendFirstLogged = false
-    @Volatile private var audioField = false
+    @Volatile private var audioField = true
     @Volatile private var serverContentSeen = 0L
     @Volatile private var scKeysLogged = false
     @Volatile var candidates: List<String> = emptyList()
@@ -246,6 +248,7 @@ object LiveSession {
         armedUntil = 0L
         energySeen = false
         armedPeak = 0
+        freshTried.set(false)
         muteSince = 0L
         muteLogged = false
         windowMax = 0
@@ -273,7 +276,7 @@ object LiveSession {
         saidText = ""
         fieldSwitched = false
         noReplyLogged = false
-        audioField = false
+        audioField = true
         micLoggedAt = 0L
         playBytes = 0L
         playLoggedAt = 0L
@@ -645,7 +648,7 @@ object LiveSession {
                         // بنجرب اسم الفريم القديم مرة واحدة — مش تخمين، ده قياس.
                         if (!fieldSwitched && audioField && sentChunks == 60L && serverContentSeen == 0L) {
                             fieldSwitched = true
-                            audioField = false
+                            audioField = true
                             TomaLog.line(
                                 "LIVE", "field-switch",
                                 "٦٠ فريم من غير أي serverContent — بجرب mediaChunks | len=${frame.toString().length}"
@@ -862,6 +865,7 @@ object LiveSession {
         armedUntil = 0L
         energySeen = false
         armedPeak = 0
+        freshTried.set(false)
         muteSince = 0L
         muteLogged = false
         framesSkipped = 0L
@@ -1135,7 +1139,18 @@ object LiveSession {
                     .put(
                         "sessionResumption",
                         JSONObject().apply {
-                            if (LiveSession.resumeHandle.isNotBlank()) put("handle", LiveSession.resumeHandle)
+                            val age = System.currentTimeMillis() - LiveSession.resumeAt
+                            if (LiveSession.resumeHandle.isNotBlank()) {
+                                if (age > 5 * 60_000L) {
+                                    TomaLog.line(
+                                        "LIVE", "resume-stale",
+                                        "age=${age / 60_000}min — جلسة جديدة"
+                                    )
+                                    LiveSession.resumeHandle = ""
+                                } else {
+                                    put("handle", LiveSession.resumeHandle)
+                                }
+                            }
                         }
                     )
                     .put(
@@ -1184,11 +1199,14 @@ object LiveSession {
             // لو setupComplete ما جاش والـrealtimeInputConfig موجود، بنعيد من غيره
             if (sent && LiveSession.useRealtimeConfig) {
                 LiveSession.scope.launch {
-                    kotlinx.coroutines.delay(4000)
+                    kotlinx.coroutines.delay(3000)
                     if (LiveSession.active.get() && !LiveSession.ready) {
-                        LiveSession.useRealtimeConfig = false
-                        TomaLog.line("LIVE", "setup-fallback", "no-realtimeInputConfig | مفيش setupComplete")
-                        LiveSession.appCtx?.let { LiveSession.reopen(it) }
+                        // مفيش setupComplete: جلسة جديدة بنفس الإعداد الكامل، مرة واحدة
+                        if (LiveSession.freshTried.compareAndSet(false, true)) {
+                            LiveSession.resumeHandle = ""
+                            TomaLog.line("LIVE", "setup-fallback", "fresh | مفيش setupComplete")
+                            LiveSession.appCtx?.let { LiveSession.reopen(it) }
+                        }
                     }
                 }
             }
@@ -1229,7 +1247,7 @@ object LiveSession {
                     LiveSession.appCtx?.let { LiveSession.reopen(it) }
                 }
                 if (audioField && (msg.contains("mediaChunks", true) || msg.contains("realtimeInput", true))) {
-                    audioField = false
+                    audioField = true
                     TomaLog.line("LIVE", "field-switch", "السيرفر رفض audio — برجع لـmediaChunks")
                 }
             }
@@ -1258,6 +1276,7 @@ object LiveSession {
             o.optJSONObject("sessionResumptionUpdate")?.let {
                 if (it.optBoolean("resumable", false)) {
                     LiveSession.resumeHandle = it.optString("newHandle").orEmpty()
+                    LiveSession.resumeAt = System.currentTimeMillis()
                     TomaLog.line("LIVE", "resume-handle", "len=${LiveSession.resumeHandle.length}")
                 }
             }
