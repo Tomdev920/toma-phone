@@ -327,8 +327,8 @@ object BubbleController {
                             val now = System.currentTimeMillis()
                             if (now - lastTapAt > 800) {
                                 lastTapAt = now
-                                // دوسة عادية بتفتح بس — مابتقفلش جلسة شغالة. القفل بالضغط الطويل
-                                com.tamer.toma.voice.VoiceLoop.startIfIdle(ctx)
+                                // دوسة = تبديل زي الأصل: شغالة تقفلها، مقفولة تفتحها
+                                com.tamer.toma.voice.VoiceLoop.toggle(ctx)
                                 if (heroMode) {
                                     // فقاعة واحدة: بنصغّرها وبعدها التطبيق يروح ورا
                                     val home = android.content.Intent(android.content.Intent.ACTION_MAIN)
