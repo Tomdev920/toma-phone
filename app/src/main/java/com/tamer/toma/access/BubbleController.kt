@@ -36,9 +36,18 @@ import kotlin.math.abs
  */
 object BubbleController {
 
+    /** نسبة تكبير الفقاعة لما تبقى هي فقاعة الشاشة الرئيسية. */
+    private const val HERO_SCALE = 2.6f
+
     private var view: android.view.View? = null
     /** مركز (بكسل) تتفتح عنده الفقاعة الجاية — بيمرّره التطبيق من فقاعة الشاشة الرئيسية. */
     private var pendingCenter: android.graphics.Point? = null
+    /** فقاعة واحدة: نفس النافذة بحجم البطل والتطبيق في المقدمة، وبحجمها العادي وهو ورا. */
+    private var heroMode = false
+    private var heroAnim: Runnable? = null
+    /** مكان الفقاعة العادي (الصغير) قبل ما تكبر — بنرجع له. */
+    private var floatX = -1
+    private var floatY = -1
     private var params: WindowManager.LayoutParams? = null
     private var panel: TextView? = null
     private var panelParams: WindowManager.LayoutParams? = null
@@ -258,6 +267,7 @@ object BubbleController {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - touchX).toInt()
                     val dy = (ev.rawY - touchY).toInt()
+                    if (heroMode) return@setOnTouchListener true
                     if (abs(dx) > 12 || abs(dy) > 12) moved = true
                     if (moved) {
                         lp.x = clampX(startX + dx, size, dm.widthPixels)
@@ -277,7 +287,7 @@ object BubbleController {
                         TomaLog.line("BUBBLE", "moved", "x=${lp.x} | y=${lp.y}")
                     } else {
                         val held = System.currentTimeMillis() - downAt
-                        if (held > 600) {
+                        if (held > 600 && !heroMode) {
                             com.tamer.toma.voice.VoiceLoop.stop("الفقاعة اتشالت")
                             Prefs.setBubble(ctx, false)
                             hide(service)
@@ -289,6 +299,14 @@ object BubbleController {
                             if (now - lastTapAt > 800) {
                                 lastTapAt = now
                                 com.tamer.toma.voice.VoiceLoop.toggle(ctx)
+                                if (heroMode) {
+                                    // فقاعة واحدة: بنصغّرها وبعدها التطبيق يروح ورا
+                                    val home = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                                        .addCategory(android.content.Intent.CATEGORY_HOME)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    runCatching { ctx.startActivity(home) }
+                                    setHero(service, false)
+                                }
                             } else {
                                 TomaLog.line("BUBBLE", "tap-debounce", "دوسة مكررة اتجاهلت")
                             }
@@ -303,6 +321,8 @@ object BubbleController {
         runCatching { manager.addView(holder, lp) }
         view = holder
         params = lp
+        // لو التطبيق في المقدمة وقت ما النافذة اتعملت، الفقاعة تبدأ بحجم البطل على طول
+        if (heroMode) setHero(service, true, animate = false)
 
         // لوحة صغيرة جنب الفقاعة: اللي سمعته والرد. مش بتاخد لمس ومش بتغطي الشاشة.
         val panelView = TextView(ctx).apply {
@@ -575,6 +595,99 @@ object BubbleController {
         pendingCenter = android.graphics.Point(centerX, centerY)
         TomaLog.line("BUBBLE", "place-at", "center=($centerX,$centerY)")
     }
+
+    /**
+     * فقاعة واحدة: نفس نافذة الأوفرلاي بتكبر لحجم البطل في نص الشاشة والتطبيق في المقدمة،
+     * وبتصغر وترجع لمكانها العادي لما التطبيق يروح ورا. النافذة بتتغيّر حجمها/مكانها
+     * بالتدريج فالشكل بيتحوّل بسلاسة، والفقاعة نفسها ما اتغيّرش رسمها.
+     */
+    fun setHero(service: TomaAccessibilityService, hero: Boolean, animate: Boolean = true) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { runCatching { setHero(service, hero, animate) } }
+            return
+        }
+        heroMode = hero
+        val v = view
+        val lp = params
+        val manager = wm
+        if (v == null || lp == null || manager == null) {
+            TomaLog.line("BUBBLE", "hero-wait", "hero=$hero | مفيش نافذة — هتتظبط لما تتعمل")
+            return
+        }
+        val density = runCatching { manager.currentWindowMetrics.density }
+            .getOrDefault(v.resources.displayMetrics.density)
+        val bounds = runCatching { manager.currentWindowMetrics.bounds }.getOrNull()
+        val screenW = bounds?.width() ?: v.resources.displayMetrics.widthPixels
+        val screenH = bounds?.height() ?: v.resources.displayMetrics.heightPixels
+        val ins = runCatching {
+            manager.currentWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.systemBars() or
+                        android.view.WindowInsets.Type.displayCutout()
+                )
+        }.getOrNull()
+        val top = ins?.top ?: 0
+        val bottom = ins?.bottom ?: 0
+
+        val heroW = (84 * density * HERO_SCALE).toInt()
+        val heroH = (64 * density * HERO_SCALE).toInt()
+        val smallW = (84 * density).toInt()
+        val smallH = (64 * density).toInt()
+
+        val fromW = lp.width
+        val fromH = lp.height
+        val fromX = lp.x
+        val fromY = lp.y
+
+        val (toW, toH, toX, toY) = if (hero) {
+            if (floatX < 0) { floatX = lp.x; floatY = lp.y }
+            val x = (screenW - heroW) / 2
+            val y = (top + ((screenH - top - bottom) * 0.42f).toInt() - heroH / 2)
+                .coerceAtLeast(top)
+            Quad(heroW, heroH, x, y)
+        } else {
+            val sx = if (floatX >= 0) floatX else screenW - smallW - 12
+            val sy = if (floatY >= 0) floatY else (screenH * 0.55f).toInt()
+            val (cx, cy) = BubbleMath.clamp(
+                savedX = sx, savedY = sy,
+                screenW = screenW, screenH = screenH,
+                size = smallW, sizeH = smallH,
+                topInset = top, bottomInset = bottom,
+                defaultX = screenW - smallW - 12,
+                defaultY = (screenH * 0.55f).toInt()
+            )
+            Quad(smallW, smallH, cx, cy)
+        }
+
+        heroAnim?.let { main.removeCallbacks(it) }
+        if (!animate) {
+            lp.width = toW; lp.height = toH; lp.x = toX; lp.y = toY
+            runCatching { manager.updateViewLayout(v, lp) }
+            TomaLog.line("BUBBLE", "hero", "hero=$hero | ${toW}x$toH @($toX,$toY)")
+            return
+        }
+        val steps = 14
+        var i = 0
+        val run = object : Runnable {
+            override fun run() {
+                i += 1
+                val t = i.toFloat() / steps
+                val e = t * t * (3f - 2f * t)   // smoothstep
+                lp.width = (fromW + (toW - fromW) * e).toInt()
+                lp.height = (fromH + (toH - fromH) * e).toInt()
+                lp.x = (fromX + (toX - fromX) * e).toInt()
+                lp.y = (fromY + (toY - fromY) * e).toInt()
+                runCatching { manager.updateViewLayout(v, lp) }
+                if (i < steps) main.postDelayed(this, 18) else {
+                    TomaLog.line("BUBBLE", "hero", "hero=$hero | ${toW}x$toH @($toX,$toY)")
+                }
+            }
+        }
+        heroAnim = run
+        main.post(run)
+    }
+
+    private data class Quad(val w: Int, val h: Int, val x: Int, val y: Int)
 
     fun setVisible(service: TomaAccessibilityService, visible: Boolean) {
         if (Looper.myLooper() != Looper.getMainLooper()) {

@@ -42,6 +42,7 @@ import com.tamer.toma.access.TomaAccessibilityService
 import com.tamer.toma.data.CommandLog
 import com.tamer.toma.data.Planner
 import com.tamer.toma.data.TomaLog
+import com.tamer.toma.ui.HomeMath
 import com.tamer.toma.ui.TomaHomeScreen
 import com.tamer.toma.ui.TomaMood
 import com.tamer.toma.voice.VoiceController
@@ -140,9 +141,13 @@ class MainActivity : ComponentActivity() {
         // الحالة بتتقرا كل مرة ترجع للتطبيق — مفيش طريقة نعرف بيها غير كده.
         a11yTick.value = a11yTick.value + 1
         // الفقاعة العايمة بتختفي والتطبيق في المقدمة: فقاعة الشاشة الرئيسية هي اللي بتظهر
+        // فقاعة واحدة: نفس فقاعة الأوفرلاي هي فقاعة الشاشة الرئيسية، بتكبر لحجم البطل
+        if (TomaAccessibilityService.instance == null) {
+            TomaLog.line("BUBBLE", "fallback-in-app", "الأوفرلاي مش متصل — الفقاعة جوّه التطبيق")
+        }
         if (Prefs.bubbleOn(this)) {
             TomaAccessibilityService.instance?.let {
-                runCatching { com.tamer.toma.access.BubbleController.setVisible(it, false) }
+                runCatching { com.tamer.toma.access.BubbleController.setHero(it, true) }
             }
         }
     }
@@ -151,7 +156,7 @@ class MainActivity : ComponentActivity() {
         // شبكة أمان: لو onPause اتأخر أو اتخطى، الفقاعة ترجع برضه
         if (Prefs.bubbleOn(this) && !isFinishing) {
             TomaAccessibilityService.instance?.let {
-                runCatching { com.tamer.toma.access.BubbleController.setVisible(it, true) }
+                runCatching { com.tamer.toma.access.BubbleController.setHero(it, false) }
             }
         }
         super.onStop()
@@ -161,7 +166,7 @@ class MainActivity : ComponentActivity() {
         // التطبيق راح ورا: الفقاعة العايمة بترجع زي ما كانت
         if (Prefs.bubbleOn(this)) {
             TomaAccessibilityService.instance?.let {
-                runCatching { com.tamer.toma.access.BubbleController.setVisible(it, true) }
+                runCatching { com.tamer.toma.access.BubbleController.setHero(it, false) }
             }
         }
         super.onPause()
@@ -193,8 +198,8 @@ private fun TomaRoot() {
     // وضع التحكم: نفس الإعداد المخزّن (Prefs.continuous) — مفيش حالة جديدة مخترعة
     // تصميم بس (مش بيتخزن ومش بيغيّر حاجة): اللغة والصوت ويرد على النداء
     var language by remember { mutableStateOf(0) }
-    var voice by remember { mutableStateOf(0) }
-    var respondOn by remember { mutableStateOf(true) }
+    var voiceTone by remember { mutableStateOf(0) }
+    var wakeAnswer by remember { mutableStateOf(0) }
     var fullControl by remember { mutableStateOf(Prefs.continuous(ctx)) }
 
     // الحالة بتتقرا من حالة الجلسة الحالية نفسها
@@ -229,6 +234,7 @@ private fun TomaRoot() {
         TomaHomeScreen(
             mood = mood,
             amp = vstate.amp,
+            overlayBubble = TomaAccessibilityService.instance != null,
             fullControl = fullControl,
             onBubbleTap = {
                 val ok = androidx.core.content.ContextCompat.checkSelfPermission(
@@ -308,14 +314,15 @@ private fun SettingsRoute(onBack: () -> Unit) {
 
     com.tamer.toma.ui.TomaSettingsScreen(
         accessibilityOn = a11yOn,
-        fullControl = Prefs.continuous(ctx),
+        controlMode = HomeMath.modeSlot(Prefs.continuous(ctx)),
+        wakeAnswer = wakeAnswer,
+        voiceTone = voiceTone,
         language = language,
-        voice = voice,
-        respondOn = respondOn,
-        onModeChange = { on -> Prefs.setContinuous(ctx, on) },
+        onControlMode = { Prefs.setContinuous(ctx, it == 0) },
+        onWakeAnswer = { wakeAnswer = it },
+        onVoiceTone = { voiceTone = it },
         onLanguage = { language = it },
-        onVoice = { voice = it },
-        onRespondToggle = { respondOn = it },
+        onSwapModel = { TomaLog.line("UI", "model-swap", "تصميم بس — مفيش تبديل موديل") },
         accessibilityHint = if (a11yOn) "تومة تقدر تقرا الشاشة وتلمس بدالك."
         else "من غيرها تومة مش هتقدر تشوف الشاشة ولا تدوس. فعّلها من إعدادات أندرويد.",
         keySaved = keySet,

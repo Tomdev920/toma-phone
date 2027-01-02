@@ -1,20 +1,13 @@
 package com.tamer.toma.ui
 
-// تصميم صفحة الإعدادات فقط — لا منطق هنا.
+// تصميم صفحة الإعدادات كامل — لا منطق هنا.
+// تبويبا «شخصيتها» و«صلاحياتها» فوق، سلايدر فخم، قائمة هادية.
 // كل عنصر يخرج كحدث، والحالة تأتي من الخارج.
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -32,14 +25,14 @@ import com.tamer.toma.R
 
 object TomaSettingsTokens {
     val Bg = Color(0xFF000000)
-    val Row = Color(0xFF1A1A1A)
+    val Bar = Color(0xFF1C1C1E)
     val Ink = Color(0xFFFFFFFF)
     val Soft = Color(0xFF9A9A9A)
-    val Amber = Color(0xFFB4622D)      // برتقالي عنبري هادي
+    val Amber = Color(0xFFB4622D)
     val AmberText = Color(0xFFD9824A)
     val Good = Color(0xFF2E7D4F)
     val Bad = Color(0xFFB3261E)
-    // نفس خطوط الشاشة الرئيسية: Changa ExtraBold للعناوين، IBM Plex Sans Arabic للباقي
+    val TabSize = 26.sp
     val Wordmark: FontFamily = FontFamily(Font(R.font.changa_extrabold, FontWeight(800)))
     val Body: FontFamily = FontFamily(
         Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
@@ -50,17 +43,20 @@ object TomaSettingsTokens {
 /** سطر في «آخر الأوامر» — جاهز للعرض، مفيش منطق هنا. */
 data class TomaCommandRow(val title: String, val meta: String, val ok: Boolean)
 
-/** الأصوات الأربعة: اسم الشخصية ووصفها بكلمة. عرض بس — مفيش تشغيل ولا تغيير للجلسة. */
-data class TomaVoice(val name: String, val hint: String)
+/**
+ * الأصوات الأربعة: كل نغمة باسم شخصية Gemini ووصفها.
+ * ترتيب النغمات بتاعه: عميق، ثابت، واثق، خفيف. عرض بس — مفيش تشغيل ولا تغيير للجلسة.
+ */
+data class TomaVoice(val tone: String, val name: String, val hint: String)
 
 val TOMA_VOICES = listOf(
-    TomaVoice("Leda", "شبابية"),
-    TomaVoice("Kore", "حازمة"),
-    TomaVoice("Sulafat", "دافية"),
-    TomaVoice("Achird", "ودود"),
+    TomaVoice("عميق", "Charon", "صوت راجل غميق"),
+    TomaVoice("ثابت", "Kore", "حازم وواضح"),
+    TomaVoice("واثق", "Sulafat", "دافي ومطمّن"),
+    TomaVoice("خفيف", "Leda", "شبابي وودود"),
 )
 
-val TOMA_LANGUAGES = listOf("عربي", "إنجليزي")
+val TOMA_LANGUAGES = listOf("العربية", "English")
 
 @Composable
 fun TomaSettingsScreen(
@@ -75,10 +71,10 @@ fun TomaSettingsScreen(
     commands: List<TomaCommandRow>,
     selfTestBusy: Boolean,
     selfTestReady: Boolean,
-    fullControl: Boolean,
-    language: Int,
-    voice: Int,
-    respondOn: Boolean,
+    controlMode: Int,          // ٠ تحكّم كامل، ١ يسألني أولًا
+    wakeAnswer: Int,           // ٠ بصوتي، ١ بأي صوت، ٢ لا
+    voiceTone: Int,            // ٠ عميق، ١ ثابت، ٢ واثق، ٣ خفيف
+    language: Int,             // ٠ العربية، ١ English
     onBack: () -> Unit,
     onAccessibilitySettings: () -> Unit,
     onChangeKey: (String) -> Unit,
@@ -92,331 +88,226 @@ fun TomaSettingsScreen(
     onRunCommand: (String) -> Boolean,
     onOpenLog: () -> Unit,
     onTestMotion: () -> Unit,
-    onModeChange: (Boolean) -> Unit,
+    onControlMode: (Int) -> Unit,
+    onWakeAnswer: (Int) -> Unit,
+    onVoiceTone: (Int) -> Unit,
     onLanguage: (Int) -> Unit,
-    onVoice: (Int) -> Unit,
-    onRespondToggle: (Boolean) -> Unit,
+    onSwapModel: () -> Unit,
 ) {
+    var tab by remember { mutableStateOf(0) } // 0 شخصيتها، 1 صلاحياتها
     var newKey by remember { mutableStateOf("") }
     var command by remember { mutableStateOf("") }
-    var tab by remember { mutableIntStateOf(0) }   // ٠ = شخصيتها، ١ = صلاحياتها
 
     Column(
-        Modifier.fillMaxSize().background(TomaSettingsTokens.Bg).padding(20.dp)
+        Modifier.fillMaxSize().background(TomaSettingsTokens.Bg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Text("الإعدادات", color = TomaSettingsTokens.Ink, fontSize = 24.sp,
-                fontFamily = TomaSettingsTokens.Wordmark, fontWeight = FontWeight(800))
-            Text("رجوع", color = TomaSettingsTokens.Soft, fontSize = 15.sp,
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                TabWord("شخصيتها", tab == 0) { tab = 0 }
+                TabWord("صلاحياتها", tab == 1) { tab = 1 }
+            }
+            Text(
+                "رجوع", color = TomaSettingsTokens.Soft, fontSize = 15.sp,
                 fontFamily = TomaSettingsTokens.Body,
-                modifier = Modifier.clickable { onBack() })
-        }
-        Spacer(Modifier.height(18.dp))
-        // التبويبين
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(20.dp)) {
-            TabTitle("شخصيتها", tab == 0) { tab = 0 }
-            TabTitle("صلاحياتها", tab == 1) { tab = 1 }
-        }
-        Spacer(Modifier.height(6.dp))
-        Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(2.dp))
-            .background(TomaSettingsTokens.Row)) {
-            val f by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (tab == 0) 1f else 0f,
-                animationSpec = tween(240, easing = FastOutSlowInEasing),
-                label = "tabline"
-            )
-            Box(
-                Modifier.fillMaxHeight().fillMaxWidth(0.5f)
-                    .offset(x = if (tab == 0) 0.dp else 0.dp)
-                    .background(TomaSettingsTokens.Amber)
+                modifier = Modifier.clickable { onBack() }
             )
         }
-        Spacer(Modifier.height(14.dp))
 
-        AnimatedContent(
-            targetState = tab,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-            label = "tab"
-        ) { which ->
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                if (which == 0) {
-                    PersonalityTab(
-                        modelLabel = modelLabel,
-                        fullControl = fullControl,
-                        respondOn = respondOn,
-                        voice = voice,
-                        bubbleOn = bubbleOn,
-                        language = language,
-                        onModeChange = onModeChange,
-                        onRespondToggle = onRespondToggle,
-                        onVoice = onVoice,
-                        onBubbleToggle = onBubbleToggle,
-                        onLanguage = onLanguage,
+        if (tab == 0) {
+            // العقل
+            SegmentBlock("العقل") {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                        .background(TomaSettingsTokens.Bar)
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        modelLabel, color = TomaSettingsTokens.Ink,
+                        fontSize = 15.sp, fontFamily = TomaSettingsTokens.Body
                     )
-                } else {
-                    PermissionsTab(
-                        accessibilityOn = accessibilityOn,
-                        accessibilityHint = accessibilityHint,
-                        keySaved = keySaved,
-                        modelLabel = modelLabel,
-                        listening = listening,
-                        heard = heard,
-                        lastResult = lastResult,
-                        commands = commands,
-                        selfTestBusy = selfTestBusy,
-                        selfTestReady = selfTestReady,
-                        newKey = newKey,
-                        command = command,
-                        onNewKey = { newKey = it; onKeyEdit(it) },
-                        onCommand = { command = it },
-                        onAccessibilitySettings = onAccessibilitySettings,
-                        onChangeKey = { onChangeKey(newKey) },
-                        onCheckKey = onCheckKey,
-                        onListenToggle = onListenToggle,
-                        onTestMic = onTestMic,
-                        onPlaySelfTest = onPlaySelfTest,
-                        onShareSelfTest = onShareSelfTest,
-                        onRunCommand = { if (onRunCommand(command)) command = "" },
-                        onOpenLog = onOpenLog,
-                        onTestMotion = onTestMotion,
-                    )
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50))
+                            .background(TomaSettingsTokens.Amber)
+                            .clickable { onSwapModel() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text("بدّله", color = Color.White, fontSize = 14.sp,
+                            fontFamily = TomaSettingsTokens.Body)
+                    }
                 }
             }
+            // التحكم
+            SegmentBlock("التحكم") {
+                TomaSegmented(
+                    options = HomeMath.MODE_LABELS,
+                    selected = controlMode,
+                    onSelect = onControlMode,
+                    fontFamily = TomaSettingsTokens.Body,
+                    track = TomaSettingsTokens.Bar
+                )
+            }
+            // يرد على النداء
+            SegmentBlock("يرد على النداء") {
+                TomaSegmented(
+                    options = listOf("بصوتي", "بأي صوت", "لا"),
+                    selected = wakeAnswer,
+                    onSelect = onWakeAnswer,
+                    fontFamily = TomaSettingsTokens.Body,
+                    track = TomaSettingsTokens.Bar
+                )
+            }
+            // الصوت
+            SegmentBlock("الصوت") {
+                TomaSegmented(
+                    options = TOMA_VOICES.map { it.tone },
+                    selected = voiceTone,
+                    onSelect = onVoiceTone,
+                    fontFamily = TomaSettingsTokens.Body,
+                    track = TomaSettingsTokens.Bar
+                )
+                val v = TOMA_VOICES[voiceTone.coerceIn(0, TOMA_VOICES.size - 1)]
+                Text(
+                    "${v.name} — ${v.hint}",
+                    color = TomaSettingsTokens.Soft, fontSize = 13.sp,
+                    fontFamily = TomaSettingsTokens.Body
+                )
+            }
+            // الفقاعة العايمة
+            SegmentBlock("الفقاعة العايمة") {
+                TomaSegmented(
+                    options = listOf("شغالة", "مقفولة"),
+                    selected = if (bubbleOn) 0 else 1,
+                    onSelect = { onBubbleToggle(it == 0) },
+                    fontFamily = TomaSettingsTokens.Body,
+                    track = TomaSettingsTokens.Bar
+                )
+                Text(
+                    "لمسة واحدة ويسمعك.",
+                    color = TomaSettingsTokens.Soft, fontSize = 13.sp,
+                    fontFamily = TomaSettingsTokens.Body
+                )
+            }
+            // اللغة آخر واحد
+            SegmentBlock("اللغة") {
+                TomaSegmented(
+                    options = TOMA_LANGUAGES,
+                    selected = language,
+                    onSelect = onLanguage,
+                    fontFamily = TomaSettingsTokens.Body,
+                    track = TomaSettingsTokens.Bar
+                )
+            }
+        } else {
+            // صلاحياتها: قائمة هادية، عنوان ووصف وزر نصي عنبري
+            PermissionRow(
+                "خدمة الوصول",
+                if (accessibilityOn) "شغالة، بتقرا الشاشة وتلمس بدالك"
+                else accessibilityHint.ifBlank { "واقفة، شغّلها عشان تتحكم" },
+                "الإعدادات", onAccessibilitySettings
+            )
+            PermissionRow(
+                "المفتاح",
+                if (keySaved) "محفوظ مشفّر على الجهاز"
+                else "لسه ما اتحفظش مفتاح",
+                "غيّره"
+            ) { onChangeKey(newKey) }
+            Field(newKey, "مفتاح جديد (لو عايز تغيّره)") { newKey = it; onKeyEdit(it) }
+            PermissionRow(
+                "فحص المفتاح",
+                "الموديل: $modelLabel — بيتحدد أول أمر",
+                "افحص", onCheckKey
+            )
+            PermissionRow(
+                "قولها تعمل إيه",
+                if (listening) "بسمع... دوس توقف"
+                else "دوس واتكلم، أو اكتب الأمر تحت",
+                if (listening) "توقف" else "اسمع",
+                onListenToggle
+            )
+            if (heard.isNotEmpty()) Text(
+                "سمعت: «$heard»",
+                color = TomaSettingsTokens.Soft, fontSize = 14.sp,
+                fontFamily = TomaSettingsTokens.Body
+            )
+            PermissionRow(
+                "اختبار المايك", "اتأكد إن صوتك واصل",
+                if (selfTestBusy) "بسجّل…" else "اختبر", onTestMic
+            )
+            if (selfTestReady) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) { SmallButton("اسمّعه", onPlaySelfTest) }
+                    Box(Modifier.weight(1f)) { SmallButton("ابعته", onShareSelfTest) }
+                }
+            }
+            Field(command, "مثال: افتح يوتيوب واعمل سكرول تحت") {
+                command = it
+            }
+            PermissionRow(
+                "تنفيذ أمر مكتوب", "نفس اللي بتقوله بصوتك",
+                "نفّذ"
+            ) { if (onRunCommand(command)) command = "" }
+            PermissionRow(
+                "آخر الأوامر",
+                lastResult.ifBlank {
+                    if (commands.isEmpty()) "لسه مفيش أوامر."
+                    else "${commands.first().title} — ${commands.first().meta}"
+                },
+                null, null
+            )
+            if (commands.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    commands.forEach { c ->
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(c.title, color = TomaSettingsTokens.Ink, fontSize = 16.sp,
+                                fontFamily = TomaSettingsTokens.Body)
+                            Text(c.meta,
+                                color = if (c.ok) TomaSettingsTokens.Good else TomaSettingsTokens.Bad,
+                                fontSize = 14.sp, fontFamily = TomaSettingsTokens.Body)
+                        }
+                    }
+                }
+            }
+            PermissionRow(
+                "لوج التطوير", "مؤقت، لتشخيص المشاكل",
+                "افتح", onOpenLog
+            )
+            PermissionRow(
+                "اختبار الحركة", "جرّب حركة الفقاعة",
+                "جرّب", onTestMotion
+            )
         }
     }
 }
 
-// ---------- التبويبات ----------
-
 @Composable
-private fun TabTitle(label: String, active: Boolean, onTap: () -> Unit) {
-    val color by animateColorAsState(
-        targetValue = if (active) TomaSettingsTokens.Ink else TomaSettingsTokens.Soft,
-        animationSpec = tween(200),
-        label = "tabcolor"
-    )
+private fun TabWord(word: String, active: Boolean, onTap: () -> Unit) {
     Text(
-        label, color = color, fontSize = 26.sp,
-        fontFamily = TomaSettingsTokens.Wordmark, fontWeight = FontWeight(800),
+        word,
+        fontSize = TomaSettingsTokens.TabSize,
+        fontFamily = TomaSettingsTokens.Wordmark,
+        fontWeight = FontWeight(800), // Changa ExtraBold
+        color = if (active) TomaSettingsTokens.Ink
+        else TomaSettingsTokens.Soft,
         modifier = Modifier.clickable { onTap() }
     )
 }
 
-// ---------- شخصيتها ----------
-
 @Composable
-private fun PersonalityTab(
-    modelLabel: String,
-    fullControl: Boolean,
-    respondOn: Boolean,
-    voice: Int,
-    bubbleOn: Boolean,
-    language: Int,
-    onModeChange: (Boolean) -> Unit,
-    onRespondToggle: (Boolean) -> Unit,
-    onVoice: (Int) -> Unit,
-    onBubbleToggle: (Boolean) -> Unit,
-    onLanguage: (Int) -> Unit,
-) {
-    // العقل
-    SectionLabel("العقل")
-    Card {
-        Text("الموديل: $modelLabel", color = TomaSettingsTokens.Ink, fontSize = 16.sp,
+private fun SegmentBlock(label: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(label, color = TomaSettingsTokens.Soft, fontSize = 14.sp,
             fontFamily = TomaSettingsTokens.Body)
+        content()
     }
-
-    // التحكم
-    SectionLabel("التحكم")
-    TomaSegmented(
-        options = HomeMath.MODE_LABELS,
-        selected = HomeMath.modeSlot(fullControl),
-        onSelect = { onModeChange(it == 0) },
-        fontFamily = TomaSettingsTokens.Body,
-        track = TomaSettingsTokens.Row
-    )
-
-    // يرد على النداء
-    SectionLabel("يرد على النداء")
-    TomaSegmented(
-        options = listOf("مفعّل", "مقفول"),
-        selected = if (respondOn) 0 else 1,
-        onSelect = { onRespondToggle(it == 0) },
-        fontFamily = TomaSettingsTokens.Body,
-        track = TomaSettingsTokens.Row
-    )
-
-    // الصوت
-    SectionLabel("الصوت")
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TOMA_VOICES.forEachIndexed { i, v ->
-            VoiceRow(v, i == voice) { onVoice(i) }
-        }
-    }
-
-    // الفقاعة العايمة
-    SectionLabel("الفقاعة العايمة")
-    Card {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
-            Alignment.CenterVertically) {
-            Text("تظهر فوق أي تطبيق", color = TomaSettingsTokens.Ink, fontSize = 16.sp,
-                fontFamily = TomaSettingsTokens.Body)
-            Switch(bubbleOn, onBubbleToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = TomaSettingsTokens.Amber))
-        }
-    }
-
-    // اللغة (آخر واحد)
-    SectionLabel("اللغة")
-    TomaSegmented(
-        options = TOMA_LANGUAGES,
-        selected = language,
-        onSelect = onLanguage,
-        fontFamily = TomaSettingsTokens.Body,
-        track = TomaSettingsTokens.Row
-    )
-}
-
-@Composable
-private fun VoiceRow(v: TomaVoice, active: Boolean, onTap: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .background(TomaSettingsTokens.Row).clickable { onTap() }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier.size(18.dp).clip(CircleShape)
-                .background(
-                    if (active) TomaSettingsTokens.Amber
-                    else Color.Transparent
-                )
-        ) {
-            if (active) {
-                Box(
-                    Modifier.fillMaxSize().padding(5.dp).clip(CircleShape)
-                        .background(Color.White)
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(v.name, color = TomaSettingsTokens.Ink, fontSize = 16.sp,
-            fontFamily = TomaSettingsTokens.Body)
-        Spacer(Modifier.width(8.dp))
-        Text(v.hint, color = TomaSettingsTokens.Soft, fontSize = 14.sp,
-            fontFamily = TomaSettingsTokens.Body)
-    }
-}
-
-// ---------- صلاحياتها ----------
-
-@Composable
-private fun PermissionsTab(
-    accessibilityOn: Boolean,
-    accessibilityHint: String,
-    keySaved: Boolean,
-    modelLabel: String,
-    listening: Boolean,
-    heard: String,
-    lastResult: String,
-    commands: List<TomaCommandRow>,
-    selfTestBusy: Boolean,
-    selfTestReady: Boolean,
-    newKey: String,
-    command: String,
-    onNewKey: (String) -> Unit,
-    onCommand: (String) -> Unit,
-    onAccessibilitySettings: () -> Unit,
-    onChangeKey: () -> Unit,
-    onCheckKey: () -> Unit,
-    onListenToggle: () -> Unit,
-    onTestMic: () -> Unit,
-    onPlaySelfTest: () -> Unit,
-    onShareSelfTest: () -> Unit,
-    onRunCommand: () -> Unit,
-    onOpenLog: () -> Unit,
-    onTestMotion: () -> Unit,
-) {
-    // خدمة الوصول
-    PermissionRow(
-        title = "خدمة الوصول",
-        desc = accessibilityHint.ifBlank {
-            if (accessibilityOn) "شغالة" else "واقفة"
-        },
-        action = "افتح",
-        onAction = onAccessibilitySettings,
-        status = if (accessibilityOn) TomaSettingsTokens.Good else TomaSettingsTokens.Bad
-    )
-
-    // المفتاح
-    PermissionRow(
-        title = "المفتاح",
-        desc = (if (keySaved) "مفتاح محفوظ ✓ (مشفّر على الجهاز)" else "لسه مفيش مفتاح محفوظ") +
-            " · الموديل: $modelLabel",
-        action = "افحص",
-        onAction = onCheckKey
-    )
-    Field(newKey, "مفتاح جديد (لو عايز تغيّره)", onNewKey)
-    PillButton("تغيير المفتاح", true, onChangeKey)
-
-    // قولها تعمل إيه
-    PermissionRow(
-        title = "قولها تعمل إيه",
-        desc = if (heard.isNotBlank()) "سمعت: «$heard»" else "اتكلم وهي تنفّذ",
-        action = if (listening) "توقف" else "اتكلم",
-        onAction = onListenToggle
-    )
-    PillButton(if (selfTestBusy) "بسجّل…" else "اختبر المايك", false, onTestMic)
-    if (selfTestReady) {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f)) { PillButton("اسمّعه", false, onPlaySelfTest) }
-            Box(Modifier.weight(1f)) { PillButton("ابعته", false, onShareSelfTest) }
-        }
-    }
-    Field(command, "مثال: افتح يوتيوب واعمل سكرول تحت", onCommand)
-    PillButton("نفّذ", true, onRunCommand)
-
-    // آخر الأوامر
-    PermissionRow(
-        title = "آخر الأوامر",
-        desc = lastResult.ifBlank { "لسه مفيش أوامر." },
-        action = null,
-        onAction = {}
-    )
-    if (commands.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            commands.forEach { c ->
-                Column(Modifier.fillMaxWidth()) {
-                    Text(c.title, color = TomaSettingsTokens.Ink, fontSize = 16.sp,
-                        fontFamily = TomaSettingsTokens.Body)
-                    Text(c.meta,
-                        color = if (c.ok) TomaSettingsTokens.Good else TomaSettingsTokens.Bad,
-                        fontSize = 14.sp, fontFamily = TomaSettingsTokens.Body)
-                }
-            }
-        }
-    }
-
-    // لوج التطوير
-    PermissionRow(
-        title = "لوج التطوير",
-        desc = "مؤقت — بيتشال قبل النسخة النهائية",
-        action = "افتح",
-        onAction = onOpenLog
-    )
-
-    // اختبار الحركة
-    PermissionRow(
-        title = "اختبار الحركة",
-        desc = "شاشة تجربة التنفيذ",
-        action = "شغّل",
-        onAction = onTestMotion
-    )
 }
 
 @Composable
@@ -424,52 +315,47 @@ private fun PermissionRow(
     title: String,
     desc: String,
     action: String?,
-    onAction: () -> Unit,
-    status: Color? = null,
+    onAction: (() -> Unit)?,
 ) {
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween,
-        Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            if (status != null) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(status))
-                Spacer(Modifier.width(8.dp))
-            }
-            Column {
-                Text(title, color = TomaSettingsTokens.Ink, fontSize = 16.sp,
-                    fontFamily = TomaSettingsTokens.Body)
-                if (desc.isNotBlank()) {
-                    Text(desc, color = TomaSettingsTokens.Soft, fontSize = 13.sp,
-                        fontFamily = TomaSettingsTokens.Body)
-                }
-            }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title, color = TomaSettingsTokens.Ink, fontSize = 17.sp,
+                fontFamily = TomaSettingsTokens.Body, fontWeight = FontWeight(600)
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(desc, color = TomaSettingsTokens.Soft, fontSize = 13.sp,
+                fontFamily = TomaSettingsTokens.Body)
         }
-        if (action != null) {
-            Spacer(Modifier.width(10.dp))
-            Text(action, color = TomaSettingsTokens.AmberText, fontSize = 15.sp,
-                fontFamily = TomaSettingsTokens.Body,
-                modifier = Modifier.clickable { onAction() })
-        }
+        if (action != null) Text(
+            action, color = TomaSettingsTokens.AmberText, fontSize = 15.sp,
+            fontFamily = TomaSettingsTokens.Body, fontWeight = FontWeight(700),
+            modifier = Modifier.clickable { onAction?.invoke() }
+        )
     }
 }
 
-// ---------- عناصر مشتركة ----------
-
 @Composable
-private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .background(TomaSettingsTokens.Row).padding(16.dp)
-    ) { content() }
+private fun SmallButton(label: String, onTap: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+            .background(TomaSettingsTokens.Bar).clickable { onTap() }
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = TomaSettingsTokens.AmberText, fontSize = 15.sp,
+            fontFamily = TomaSettingsTokens.Body)
+    }
 }
 
 @Composable
-private fun SectionLabel(t: String) =
-    Text(t, color = TomaSettingsTokens.Soft, fontSize = 14.sp,
-        fontFamily = TomaSettingsTokens.Body)
-
-@Composable
 private fun Field(v: String, hint: String, onChange: (String) -> Unit) {
-    OutlinedTextField(v, onChange, Modifier.fillMaxWidth(),
+    OutlinedTextField(
+        v, onChange, Modifier.fillMaxWidth(),
         placeholder = { Text(hint, color = TomaSettingsTokens.Soft,
             fontFamily = TomaSettingsTokens.Body) },
         shape = RoundedCornerShape(20.dp),
@@ -478,23 +364,9 @@ private fun Field(v: String, hint: String, onChange: (String) -> Unit) {
             focusedTextColor = TomaSettingsTokens.Ink,
             unfocusedTextColor = TomaSettingsTokens.Ink,
             focusedBorderColor = TomaSettingsTokens.AmberText,
-            unfocusedBorderColor = TomaSettingsTokens.Row,
-            focusedContainerColor = TomaSettingsTokens.Row,
-            unfocusedContainerColor = TomaSettingsTokens.Row))
-}
-
-@Composable
-private fun PillButton(label: String, filled: Boolean,
-                       onTap: () -> Unit, danger: Boolean = false) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
-        .background(when {
-            danger -> TomaSettingsTokens.Bad
-            filled -> TomaSettingsTokens.Amber
-            else -> TomaSettingsTokens.Row })
-        .clickable { onTap() }.padding(vertical = 14.dp),
-        contentAlignment = Alignment.Center) {
-        Text(label, fontSize = 16.sp, fontFamily = TomaSettingsTokens.Body,
-            color = if (filled || danger) Color.White
-                    else TomaSettingsTokens.AmberText)
-    }
+            unfocusedBorderColor = TomaSettingsTokens.Bar,
+            focusedContainerColor = TomaSettingsTokens.Bar,
+            unfocusedContainerColor = TomaSettingsTokens.Bar
+        )
+    )
 }

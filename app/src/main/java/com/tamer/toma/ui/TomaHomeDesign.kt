@@ -76,6 +76,7 @@ fun TomaHomeScreen(
     mood: TomaMood,
     amp: Float,
     fullControl: Boolean,
+    overlayBubble: Boolean,
     onBubbleTap: () -> Unit,
     onBubbleCenter: (Float, Float) -> Unit,
     onLeave: () -> Unit,
@@ -94,7 +95,13 @@ fun TomaHomeScreen(
                 modifier = Modifier.clickable { onSettings() })
         }
         Spacer(Modifier.weight(1f))
-        HeroBubble(mood, amp, onBubbleTap, onBubbleCenter, onLeave)
+        // فقاعة واحدة: لو الأوفرلاي شغال، الفقاعة اللي في النص هي نافذته هو (بحجم البطل)،
+        // وهنا بنحجز مساحتها بس. لو الأوفرلاي مش متصل، بنرسمها جوه التطبيق كخطة بديلة.
+        if (overlayBubble) {
+            Spacer(Modifier.size((84f * 2.6f).dp, (64f * 2.6f).dp))
+        } else {
+            HeroBubble(mood, amp, onBubbleTap, onBubbleCenter, onLeave)
+        }
         Spacer(Modifier.height(28.dp))
         Text("قل مثلًا", color = TomaDesign.Soft, fontSize = 14.sp,
             fontFamily = TomaDesign.Body)
