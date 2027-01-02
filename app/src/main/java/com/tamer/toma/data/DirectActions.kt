@@ -435,10 +435,17 @@ object DirectActions {
     }
 
     private fun resolveNumber(ctx: Context, p: Planner.Plan): Pair<String, Boolean>? {
-        val raw = p.number.trim().ifEmpty { p.contact.trim() }
+        // الاسم هو الأساس: «اتصل بعلي زكريا 2» كان بياخد «2» كرقم ويدوّر بيه
+        // على جهة اتصال اسمها «2» — وده اتصال بحد غريب
+        val raw = p.contact.trim().ifEmpty { p.number.trim() }
         if (raw.isEmpty()) return null
         val digits = raw.filter { it.isDigit() || it == '+' }
-        if (digits.length >= 5) return digits to true
+        if (p.contact.isBlank() && digits.length >= 5) return digits to true
+        // استعلام من حرف/رقم واحد مابيدوّرش في جهات الاتصال خالص
+        if (TomaNames.normalize(raw).count { it.isLetter() } < 2) {
+            TomaLog.line("CONTACT", "refuse-short", "q='$raw'")
+            return null
+        }
         if (!has(ctx, Manifest.permission.READ_CONTACTS)) return raw to false
 
         val all = allContacts(ctx)
