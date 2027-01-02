@@ -96,6 +96,7 @@ fun TomaSettingsScreen(
     onVoiceTone: (Int) -> Unit,
     onLanguage: (Int) -> Unit,
     onSwapModel: () -> Unit,
+    onResetOnboarding: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(0) } // 0 شخصيتها، 1 صلاحياتها
     var newKey by remember { mutableStateOf("") }
@@ -236,6 +237,12 @@ fun TomaSettingsScreen(
                 stringResource(R.string.perm_check),
                 "الموديل: $modelLabel — بيتحدد أول أمر",
                 stringResource(R.string.act_check), onCheckKey
+            )
+            // مخرج من أي طريق مسدود: شاشة البداية تفتح من الأول تاني
+            PermissionRow(
+                "أعد الإعداد",
+                "يرجّعك لشاشة البداية من الأول",
+                "ابدأ", onResetOnboarding
             )
             PermissionRow(
                 stringResource(R.string.perm_say),

@@ -1,0 +1,263 @@
+package com.tamer.toma.ui
+
+// تصميم شاشة بداية التطبيق كامل — لا منطق هنا.
+// القطرة نايمة وبتصحى، وبعدها خطوات إجبارية من غير تخطي:
+// الترحيب، المايك، خدمة الوصول، مفتاح جيمناي، جاهزة.
+// القطرة من غير عيون ولا فم: موجات الصوت البيضاء هي تعبيرها الوحيد.
+// كل عنصر يخرج كحدث، والحالة تأتي من الخارج.
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+object TomaOnboardingTokens {
+    val Bg = Color(0xFF000000)
+    val Bar = Color(0xFF1C1C1E)
+    val Ink = Color(0xFFFFFFFF)
+    val Soft = Color(0xFF9A9A9A)
+    val Amber = Color(0xFFB4622D)
+    val AmberText = Color(0xFFD9824A)
+    val Good = Color(0xFF2E7D4F)
+    val Bad = Color(0xFFB3261E)
+}
+
+enum class OnboardingStep { Welcome, Mic, Accessibility, Key, Ready }
+
+@Composable
+fun TomaOnboardingScreen(
+    micGranted: Boolean,
+    accessibilityOn: Boolean,
+    keySaved: Boolean,
+    keyChecking: Boolean,
+    keyMessage: String?,
+    onRequestMic: () -> Unit,
+    onAccessibilitySettings: () -> Unit,
+    onSaveKey: (String) -> Unit,
+    onDone: () -> Unit,
+    bubble: @Composable () -> Unit, // DropletBubble الحالية بالظبط
+) {
+    var step by remember { mutableStateOf(OnboardingStep.Welcome) }
+    var key by remember { mutableStateOf("") }
+    var keyError by remember { mutableStateOf(false) }
+
+    // الصلاحيات إجبارية: أول ما تتفعل تنتقل للخطوة اللي بعدها
+    LaunchedEffect(micGranted) {
+        if (step == OnboardingStep.Mic && micGranted)
+            step = OnboardingStep.Accessibility
+    }
+    LaunchedEffect(accessibilityOn) {
+        if (step == OnboardingStep.Accessibility && accessibilityOn)
+            step = OnboardingStep.Key
+    }
+    LaunchedEffect(keySaved) {
+        if (step == OnboardingStep.Key && keySaved)
+            step = OnboardingStep.Ready
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(TomaOnboardingTokens.Bg)
+            .padding(horizontal = 28.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        StepDots(step)
+        Spacer(Modifier.weight(1f))
+
+        // القطرة: نايمة في الترحيب وبتصحى، وبتتغير حالتها كل خطوة
+        // النوم موجات قصيرة، السماع موجات بتتحرك، الوصول موجة مسح،
+        // المفتاح فقاعات تفكير، جاهزة نطة وموجات عالية.
+        val scale by animateFloatAsState(
+            if (step == OnboardingStep.Ready) 1.08f else 1f,
+            spring(dampingRatio = 0.6f, stiffness = 300f), label = "bubble"
+        )
+        Box(Modifier.scale(scale)) { bubble() }
+        if (step == OnboardingStep.Key) ThinkingDots()
+
+        Spacer(Modifier.height(36.dp))
+
+        when (step) {
+            OnboardingStep.Welcome -> {
+                Title("تومة")
+                Sub("مساعدك اللي يسمعك وينفذ")
+                Spacer(Modifier.height(40.dp))
+                MainButton("يلا نبدأ") { step = OnboardingStep.Mic }
+            }
+            OnboardingStep.Mic -> {
+                Title("خليني أسمعك")
+                Sub("المايك عشان أفهم أوامرك بصوتك")
+                Spacer(Modifier.height(40.dp))
+                MainButton(
+                    if (micGranted) "اتفعّل المايك ✓" else "فعّل المايك",
+                    done = micGranted
+                ) { onRequestMic() }
+                MandatoryNote()
+            }
+            OnboardingStep.Accessibility -> {
+                Title("خليني أشوف الشاشة")
+                Sub("خدمة الوصول عشان أقرا الشاشة وألمس بدالك")
+                Spacer(Modifier.height(40.dp))
+                MainButton(
+                    if (accessibilityOn) "اتفعّلت خدمة الوصول ✓"
+                    else "فعّل خدمة الوصول",
+                    done = accessibilityOn
+                ) { onAccessibilitySettings() }
+                MandatoryNote()
+            }
+            OnboardingStep.Key -> {
+                // الكيبورد بيغطي الزرار على شاشته: المحتوى بيتسكرول والزرار فوق الكيبورد
+                Column(
+                    Modifier.fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                ) {
+                Title("عقلي محتاج مفتاح")
+                Sub("حط مفتاح جيمناي، بيتحفظ مشفّر على جهازك")
+                Spacer(Modifier.height(24.dp))
+                OutlinedTextField(
+                    key, { key = it; keyError = false },
+                    Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text("مفتاح جيمناي", color = TomaOnboardingTokens.Soft)
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = TomaOnboardingTokens.Ink,
+                        unfocusedTextColor = TomaOnboardingTokens.Ink,
+                        focusedBorderColor = TomaOnboardingTokens.AmberText,
+                        unfocusedBorderColor = TomaOnboardingTokens.Bar,
+                        focusedContainerColor = TomaOnboardingTokens.Bar,
+                        unfocusedContainerColor = TomaOnboardingTokens.Bar
+                    )
+                )
+                if (keyError) Text(
+                    "لازم تحط المفتاح عشان نكمل",
+                    color = TomaOnboardingTokens.Bad, fontSize = 13.sp
+                )
+                if (keyMessage != null) Text(
+                    keyMessage, color = TomaOnboardingTokens.AmberText, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                Spacer(Modifier.height(24.dp))
+                MainButton(
+                    if (keySaved) "اتحفظ المفتاح ✓"
+                    else if (keyChecking) "بتأكد من المفتاح…"
+                    else "احفظ وكمّل",
+                    done = keySaved
+                ) {
+                    if (keyChecking || keySaved) return@MainButton
+                    if (key.isBlank()) keyError = true
+                    else onSaveKey(key)
+                }
+                MandatoryNote()
+                Spacer(Modifier.height(12.dp))
+                }
+            }
+            OnboardingStep.Ready -> {
+                Title("جاهزة")
+                Sub("قولّي أعمل إيه")
+                Spacer(Modifier.height(40.dp))
+                MainButton("ادخل الرئيسية") { onDone() }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun StepDots(step: OnboardingStep) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OnboardingStep.entries.forEach { s ->
+            Box(
+                Modifier.size(if (s == step) 10.dp else 7.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (s == step) TomaOnboardingTokens.AmberText
+                        else TomaOnboardingTokens.Bar
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThinkingDots() {
+    // فقاعات تفكير صغيرة طالعة من القطرة وبتكبر
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) { delay(500); tick++ }
+    }
+    Row(
+        Modifier.padding(top = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        listOf(6.dp, 10.dp, 15.dp).forEachIndexed { i, size ->
+            Box(
+                Modifier.size(size).clip(CircleShape)
+                    .background(
+                        if (tick % 3 == i) TomaOnboardingTokens.AmberText
+                        else TomaOnboardingTokens.Bar
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun Title(t: String) = Text(
+    t, color = TomaOnboardingTokens.Ink, fontSize = 34.sp,
+    fontWeight = FontWeight(800),
+    fontFamily = FontFamily(Font(R.font.changa_extrabold, FontWeight(800)))
+)
+
+@Composable
+private fun Sub(t: String) = Text(
+    t, color = TomaOnboardingTokens.Soft, fontSize = 15.sp,
+    modifier = Modifier.padding(top = 8.dp)
+)
+
+@Composable
+private fun MandatoryNote() = Text(
+    "لازم يتفعّل عشان نكمل",
+    color = TomaOnboardingTokens.Soft, fontSize = 12.sp,
+    modifier = Modifier.padding(top = 14.dp)
+)
+
+@Composable
+private fun MainButton(
+    label: String,
+    done: Boolean = false,
+    onTap: () -> Unit,
+) {
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+            .background(
+                if (done) TomaOnboardingTokens.Good else Color.White
+            )
+            .clickable { onTap() }.padding(vertical = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label, fontSize = 16.sp, fontWeight = FontWeight(700),
+            color = if (done) Color.White else Color.Black
+        )
+    }
+}

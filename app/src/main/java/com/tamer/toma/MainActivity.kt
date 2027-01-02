@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.tamer.toma.access.AgentLoop
+import com.tamer.toma.ui.TomaOnboardingScreen
 import com.tamer.toma.access.TomaAccessibilityService
 import com.tamer.toma.data.CommandLog
 import com.tamer.toma.data.Planner
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity() {
                                 .background(Color.Black)
                                 .windowInsetsPadding(WindowInsets.safeDrawing)
                         ) {
-                            TomaRoot()
+                            TomaAppRoot()
                         }
                     }
                 }
@@ -150,6 +151,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // الحالة بتتقرا كل مرة ترجع للتطبيق — مفيش طريقة نعرف بيها غير كده.
         a11yTick.value = a11yTick.value + 1
+        // شاشة البداية: خدمة الوصول بتتفعل من برّه التطبيق، فلازم نقراها كل رجوع
+        onboardTick.value = onboardTick.value + 1
         // pre-open: الجلسة بتفتح والتطبيق جه قدام، عشان الدوسة تسمع على طول.
         // المايك بيفضل مقفول لحد الدوسة، والجلسة المفتوحة من غير استخدام بتتقفل بحارس السكوت.
         com.tamer.toma.live.LiveSession.prewarm(this)
@@ -201,6 +204,107 @@ class MainActivity : ComponentActivity() {
 }
 
 private val a11yTick = mutableStateOf(0)
+
+/** بيتزوّد كل رجوع للتطبيق عشان شاشة البداية تقرا الصلاحيات من جديد. */
+private val onboardTick = mutableStateOf(0)
+
+/**
+ * شاشة البداية أول مرة بس، وبعدها الرئيسية على طول.
+ * «أعد الإعداد» من الإعدادات بيرجّعها تاني.
+ */
+@Composable
+private fun TomaAppRoot() {
+    val ctx = LocalContext.current
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!loaded) {
+            com.tamer.toma.ui.OnboardingFlow.load(ctx)
+            loaded = true
+        }
+    }
+    val done = com.tamer.toma.ui.OnboardingFlow.done.value
+    if (!done) {
+        OnboardingHost()
+    } else {
+        TomaRoot()
+    }
+}
+
+/** ربط شاشة البداية بالمنطق الموجود: المايك، خدمة الوصول، مفتاح جيمناي. */
+@Composable
+private fun OnboardingHost() {
+    val ctx = LocalContext.current
+    val tick by onboardTick
+    val scope = rememberCoroutineScope()
+    var keyChecking by remember { mutableStateOf(false) }
+    var keyMessage by remember { mutableStateOf<String?>(null) }
+
+    val micLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        TomaLog.line("ONBOARD", "mic", "granted=$granted")
+        onboardTick.value = onboardTick.value + 1
+    }
+
+    val micGranted = remember(tick) {
+        ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    val a11yOn = remember(tick) { TomaAccessibilityService.isConnected() }
+    val keySaved = remember(tick) { Prefs.hasKey(ctx) }
+
+    TomaOnboardingScreen(
+        micGranted = micGranted,
+        accessibilityOn = a11yOn,
+        keySaved = keySaved,
+        keyChecking = keyChecking,
+        keyMessage = keyMessage,
+        onRequestMic = { micLauncher.launch(android.Manifest.permission.RECORD_AUDIO) },
+        onAccessibilitySettings = {
+            runCatching {
+                ctx.startActivity(
+                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        },
+        onSaveKey = { typed ->
+            if (!keyChecking) {
+            keyChecking = true
+            keyMessage = null
+            scope.launch {
+                when (val r = com.tamer.toma.ui.OnboardingFlow.checkKey(typed)) {
+                    is com.tamer.toma.ui.OnboardingFlow.KeyCheck.Ok -> {
+                        Prefs.setGeminiKey(ctx, typed)
+                        keyMessage = null
+                        TomaLog.line("ONBOARD", "key", "saved | ok")
+                    }
+                    is com.tamer.toma.ui.OnboardingFlow.KeyCheck.Rejected -> {
+                        keyMessage = r.message
+                        TomaLog.line("ONBOARD", "key", "rejected | ${r.message}")
+                    }
+                    is com.tamer.toma.ui.OnboardingFlow.KeyCheck.Unknown -> {
+                        // مفيش نت: بنحفظه ومابنحبسوش في شاشة مالهاش مخرج، وبنقول له
+                        Prefs.setGeminiKey(ctx, typed)
+                        keyMessage = r.message
+                        TomaLog.line("ONBOARD", "key", "saved-unverified | ${r.message}")
+                    }
+                }
+                keyChecking = false
+                onboardTick.value = onboardTick.value + 1
+            }
+            }
+        },
+        onDone = { com.tamer.toma.ui.OnboardingFlow.finish(ctx) },
+        bubble = {
+            com.tamer.toma.access.DropletBubble(
+                state = com.tamer.toma.access.BubbleState.LISTENING,
+                voiceAmp = 0.4f,
+                flipped = false
+            )
+        }
+    )
+}
 
 /** الشاشة اللي قدام دلوقتي: الرئيسية ولا الإعدادات. الفقاعة البطل للرئيسية بس. */
 private val settingsVisible = mutableStateOf(false)
@@ -383,6 +487,7 @@ private fun SettingsRoute(onBack: () -> Unit) {
             (ctx as? android.app.Activity)?.recreate()
         },
         onSwapModel = { TomaLog.line("UI", "model-swap", "تصميم بس — مفيش تبديل موديل") },
+        onResetOnboarding = { com.tamer.toma.ui.OnboardingFlow.reset(ctx) },
         accessibilityHint = if (a11yOn) "تومة تقدر تقرا الشاشة وتلمس بدالك."
         else "من غيرها تومة مش هتقدر تشوف الشاشة ولا تدوس. فعّلها من إعدادات أندرويد.",
         keySaved = keySet,
