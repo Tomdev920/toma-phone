@@ -91,6 +91,17 @@ object AppIndex {
         return unique
     }
 
+    /** مسح فوري متزامن — بيتنادى لما مطابقة تطبيق تفشل، عشان تطبيق لسه متثبت يبان. */
+    fun rescanNow(pm: PackageManager): List<App> {
+        val fresh = scan(pm)
+        if (fresh.isNotEmpty()) {
+            cache = fresh
+            cacheAt = System.currentTimeMillis()
+        }
+        TomaLog.line("APPS", "rescan", "count=${fresh.size}")
+        return fresh
+    }
+
     /** القايمة كاملة، سطر لكل تطبيق: اسم — باكدج. ١٠٠ تطبيق عادي في طلب واحد. */
     /** اسم التطبيق اللي قدامنا بالعربي/الإنجليزي — عشان الموديل مايخمّنش. */
     fun labelOf(pm: PackageManager, pkg: String): String {
