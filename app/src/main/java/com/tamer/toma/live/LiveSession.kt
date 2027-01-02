@@ -166,6 +166,10 @@ object LiveSession {
     @Volatile var candidates: List<String> = emptyList()
     @Volatile var candIndex = 0
     @Volatile private var heardText = ""
+    /** نص الدور الحالي زي ما السيرفر بيبعتّه (ممكن يجي أجزاء) — التأكيد بيتقاس على النص الكامل. */
+    @Volatile private var turnHeard = ""
+    /** إمتى بدأ الدور اللي بيتكلم فيه دلوقتي — بنعرف بيه إن كلامه ده رد على سؤال البوابة. */
+    @Volatile private var pendingTurnStart = 0L
     @Volatile private var saidText = ""
     @Volatile private var noReplyLogged = false
     private var aec: android.media.audiofx.AcousticEchoCanceler? = null
@@ -332,6 +336,14 @@ object LiveSession {
 
     fun stop(reason: String) {
         if (!active.getAndSet(false)) return
+        // أمر مستني تأكيد ما يعيشش بعد الجلسة: أول «أيوه» في جلسة جديدة تنفّذه وهو مش قاصده
+        if (pendingVerb.isNotEmpty() || confirmed) {
+            TomaLog.line("GATE", "cleared", "stop | $pendingVerb")
+        }
+        pendingVerb = ""
+        pendingLines = ""
+        confirmed = false
+        pendingTurnStart = 0L
         runCatching { readerJob?.cancel() }
         runCatching { screenJob?.cancel() }
         runCatching { guardJob?.cancel() }
@@ -401,6 +413,9 @@ object LiveSession {
 
 
     fun startMic(ctx: Context) {
+        // قارئ واحد بس: لو فيه قارئ قديم شغّال بيسحب من ريكوردر اتقفل، بيتلغي الأول
+        runCatching { readerJob?.cancel() }
+        readerJob = null
         // ريكوردر واحد بس: أي واحد قديم بيتقفل الأول
         mic?.let {
             TomaLog.line("MIC", "stale-released", "state=${runCatching { it.recordingState }.getOrDefault(-1)}")
@@ -891,7 +906,15 @@ object LiveSession {
         noReplyLogged = false
         openAt = 0L
         speechEndedAt = 0L
-        // أي أداة جاية من الجلسة الميتة بتترمي، مش بتتنفّذ على شاشة اتغيرت
+        // نفس الحكاية في إعادة الفتح: مفيش تأكيد ولا أمر معلّق بيعيش
+        if (pendingVerb.isNotEmpty() || confirmed) {
+            TomaLog.line("GATE", "cleared", "reopen | $pendingVerb")
+        }
+        pendingVerb = ""
+        pendingLines = ""
+        confirmed = false
+        pendingTurnStart = 0L
+        // أي أداة جاية من الجلسة الميتة بتترمى، مش بتتنفّذ على شاشة اتغيرت
         turnArmed = false
         armedUntil = 0L
         energySeen = false
@@ -916,7 +939,8 @@ object LiveSession {
         if (!reconnecting.compareAndSet(false, true) || !active.get()) return
         scope.launch {
             var attempt = 0
-            while (active.get()) {
+            // ٣ محاولات وبس، زي ما التعليق بيقول — بعدها بنسيب الحراسة تقفل الجلسة
+            while (active.get() && attempt < 3) {
                 attempt += 1
                 val wait = minOf(15_000L, 1000L shl ((attempt - 1).coerceAtMost(4)))
                 TomaLog.line("LIVE", "reconnect", "attempt=$attempt | wait=${wait}ms | $reason")
@@ -939,6 +963,9 @@ object LiveSession {
                 } else {
                     TomaLog.line("LIVE", "reconnect-fail", err)
                 }
+            }
+            if (active.get()) {
+                TomaLog.line("LIVE", "reconnect-giveup", "٣ محاولات فشلت | $reason")
             }
             reconnecting.set(false)
         }
@@ -1325,7 +1352,11 @@ object LiveSession {
                         "energy=$energySeen | speaking=$speaking | mic=${mic != null}"
                     )
                 }
-                if (pendingVerb.isNotEmpty() && LiveSession.isStrictConfirm(it)) {
+                // الترانسكريبت بييجي أجزاء: «go ahead» بيوصل «go» وبعدها «ahead».
+                // بنجمّع الدور وبعدها بنقرر — مش على أول جزء.
+                if (turnHeard.isEmpty()) pendingTurnStart = SystemClock.elapsedRealtime()
+                turnHeard = (turnHeard + it)
+                if (pendingVerb.isNotEmpty() && LiveSession.isStrictConfirm(turnHeard)) {
                     val verb = pendingVerb
                     val lines = pendingLines
                     confirmed = true
@@ -1337,15 +1368,14 @@ object LiveSession {
                         val c = appCtx
                         if (c != null) {
                             enqueueLines(c, lines) { r ->
+                                // التأكيد بيستهلك نفسه: ما يفضلش شغّال للأمر اللي بعده
+                                LiveSession.confirmed = false
                                 TomaLog.line("GATE", "ran", "$verb | ${r.take(60)}")
                             }
                         }
+                    } else {
+                        confirmed = false
                     }
-                } else if (pendingVerb.isNotEmpty() && it.isNotBlank()) {
-                    // كلام مش تأكيد: البوابة بتتقفل والسكوت معناه لا
-                    TomaLog.line("GATE", "expired", "$pendingVerb | reason=declined")
-                    pendingVerb = ""
-                    pendingLines = ""
                 }
                 heardText = (heardText + it)
                 TomaLog.line("LIVE", "heard", it.take(160))
@@ -1400,10 +1430,20 @@ object LiveSession {
                 heardText = ""
                 saidText = ""
                 turnArmed = false
+                val heardThisTurn = turnHeard
+                turnHeard = ""
                 energySeen = false
                 armedPeak = 0
                 turnCounter += 1
-                if (pendingVerb.isNotEmpty() && turnCounter > pendingTurn) {
+                if (pendingVerb.isNotEmpty() && pendingTurnStart > pendingAt &&
+                    !LiveSession.isStrictConfirm(heardThisTurn)
+                ) {
+                    // رد على البوابة مش تأكيد: السكوت معناه لا
+                    TomaLog.line("GATE", "expired", "$pendingVerb | reason=declined | heard=${heardThisTurn.take(40)}")
+                    pendingVerb = ""
+                    pendingLines = ""
+                    confirmed = false
+                } else if (pendingVerb.isNotEmpty() && turnCounter > pendingTurn) {
                     val age = SystemClock.elapsedRealtime() - pendingAt
                     if (age > 60_000) {
                         TomaLog.line("GATE", "expired", "$pendingVerb | reason=timeout")

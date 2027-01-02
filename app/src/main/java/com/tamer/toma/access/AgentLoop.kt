@@ -235,7 +235,11 @@ object AgentLoop {
                 break
             }
             if (!CommandLine.matches(cmd, elements)) {
-                val coordTap = (cmd.kind == "tap" || cmd.kind == "long_press") && cmd.label.isBlank()
+                // «tap 500 500» البارسر بيقرا 500 كرقم عنصر و«500» كاسم — فبنكشف الشكل الإحداثي:
+                // اسم فاضي أو كله أرقام = دوس بإحداثيات، مرفوض بالجدول والقاعدة
+                val labelTokens = cmd.label.trim().split(' ').filter { it.isNotBlank() }
+                val coordTap = (cmd.kind == "tap" || cmd.kind == "long_press") &&
+                    (labelTokens.isEmpty() || labelTokens.all { it.toIntOrNull() != null })
                 if (coordTap) {
                     TomaLog.line("REJECT", "tap", "coords | elements=${elements.size}")
                     // الرفض لازم يعلّم: بنرجّع الجدول تاني مع القاعدة في نفس الرد

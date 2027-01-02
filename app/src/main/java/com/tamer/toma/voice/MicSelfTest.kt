@@ -28,7 +28,8 @@ object MicSelfTest {
         val bufSize = maxOf(minBuf * 2, 3200 * 4)
         val rec = runCatching {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                // نفس المصدر اللي الجلسة بتفتح بيه بالحرف (MIC) — الاختبار لازم يقيس نفس المسار
+                MediaRecorder.AudioSource.MIC,
                 RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize
             )
         }.getOrNull()
