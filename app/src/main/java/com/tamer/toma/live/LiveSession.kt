@@ -76,6 +76,23 @@ object LiveSession {
     private val execScope = CoroutineScope(SupervisorJob() + execDispatcher)
     private val seenCommands = java.util.Collections.synchronizedMap(LinkedHashMap<String, Long>())
     @Volatile var confirmed = false
+
+    /** آخر أمر اتأكد واتنفّذ — عشان إعادة النداء من الموديل ماتنفّذوش تاني. */
+    @Volatile private var confirmedKey = ""
+    @Volatile private var confirmedAt = 0L
+    @Volatile private var confirmedVerb = ""
+
+    private fun markConfirmedRun(verb: String, lines: String) {
+        confirmedKey = normKey(lines)
+        confirmedVerb = verb
+        confirmedAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun alreadyRanConfirmed(lines: String): Boolean {
+        if (confirmedKey.isEmpty()) return false
+        if (SystemClock.elapsedRealtime() - confirmedAt > 20_000L) return false
+        return confirmedKey == normKey(lines)
+    }
     @Volatile var pendingVerb = ""
     @Volatile var pendingLines = ""
     @Volatile var pendingAt = 0L
@@ -1554,18 +1571,23 @@ object LiveSession {
                     pendingVerb = ""
                     pendingLines = ""
                     TomaLog.line("GATE", "confirmed", verb)
-                    // بننفّذ الأمر المعلّق مرة واحدة من غير ما نستنى الموديل يعيده
+                    // بننفّذ الأمر المعلّق مرة واحدة من غير ما نستنى الموديل يعيده،
+                    // وبنعلّم إنه اتنفّذ عشان إعادة النداء ماتعملش الحاجة مرتين
                     if (lines.isNotBlank()) {
+                        LiveSession.markConfirmedRun(verb, lines)
                         val c = appCtx
                         if (c != null) {
                             enqueueLines(c, lines) { r ->
-                                // التأكيد بيستهلك نفسه: ما يفضلش شغّال للأمر اللي بعده
                                 LiveSession.confirmed = false
-                                TomaLog.line("GATE", "ran", "$verb | ${r.take(60)}")
+                                TomaLog.line("GATE", "confirm", "$verb | resumed=true | ok=${r.take(50)}")
                             }
+                        } else {
+                            confirmed = false
+                            TomaLog.line("GATE", "confirm", "$verb | resumed=false | no-ctx")
                         }
                     } else {
                         confirmed = false
+                        TomaLog.line("GATE", "confirm", "$verb | resumed=false | no-lines")
                     }
                 }
                 heardText = (heardText + it)
@@ -1631,6 +1653,7 @@ object LiveSession {
                 ) {
                     // رد على البوابة مش تأكيد: السكوت معناه لا
                     TomaLog.line("GATE", "expired", "$pendingVerb | reason=declined | heard=${heardThisTurn.take(40)}")
+                    TomaLog.line("GATE", "confirm", "$pendingVerb | resumed=false | declined")
                     pendingVerb = ""
                     pendingLines = ""
                     confirmed = false
@@ -1695,6 +1718,23 @@ object LiveSession {
                     )
                 }
                 val danger = LiveSession.dangerousVerb(allLines)
+                if (danger != null && LiveSession.alreadyRanConfirmed(allLines)) {
+                    // هو قال أيوه، والأمر اتنفّذ فعلًا — إعادة النداء من الموديل مش تنفيذ تاني
+                    TomaLog.line("GATE", "confirm", "$danger | resumed=true | ok=already-ran")
+                    val done = JSONArray()
+                    validCalls.forEach { c ->
+                        done.put(
+                            JSONObject().put("id", c.id).put("name", c.name)
+                                .put("response", JSONObject().put("result", "اتنفّذ خلاص بعد تأكيده"))
+                        )
+                    }
+                    if (done.length() > 0) {
+                        webSocket.send(
+                            JSONObject().put("toolResponse", JSONObject().put("functionResponses", done)).toString()
+                        )
+                    }
+                    return
+                }
                 if (danger != null && !LiveSession.confirmed) {
                     LiveSession.pendingVerb = danger
                     LiveSession.pendingLines = allLines
@@ -1871,16 +1911,24 @@ object LiveSession {
     private val DANGEROUS_VERBS = setOf("call", "sms")
     private val DANGEROUS_WORDS = setOf("send", "pay", "delete", "publish", "ابعت", "ادفع", "امسح", "احذف", "اتصل", "انشر")
     private val STRICT_CONFIRM_WORDS = setOf(
-        "ايوه", "أيوه", "اه", "أه", "نعم", "تمام", "موافق", "اكد", "أكد", "نفذ", "نفّذ",
-        "yes", "yeah", "yep", "ok", "okay", "confirm", "approved", "go ahead", "do it"
+        "ايوه", "ايوة", "ايوا", "أيوه", "أيوة", "اه", "أه", "آه", "نعم", "تمام", "ماشي",
+        "موافق", "اكد", "أكد", "نفذ", "نفّذ", "اتفضل", "يلا", "اكمل", "أكمل",
+        "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "confirm", "approved",
+        "go ahead", "do it", "go", "correct"
     )
 
+    /** تأكيد واضح: الكلمة لوحدها، أو جملة قصيرة بتبدأ بيها («أيوه اتصل»). */
     fun isStrictConfirm(raw: String): Boolean {
         val cleaned = raw.lowercase()
             .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-        return cleaned.isNotEmpty() && cleaned in STRICT_CONFIRM_WORDS
+        if (cleaned.isEmpty()) return false
+        if (cleaned in STRICT_CONFIRM_WORDS) return true
+        val words = cleaned.split(' ').filter { it.isNotEmpty() }
+        if (words.size > 3) return false
+        val first = words.firstOrNull() ?: return false
+        return first in STRICT_CONFIRM_WORDS || words.take(2).joinToString(" ") in STRICT_CONFIRM_WORDS
     }
 
     fun dangerousVerb(lines: String): String? {
