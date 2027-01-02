@@ -2,7 +2,6 @@ package com.tamer.toma.access
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.accessibilityservice.GestureResultCallback
 import android.content.Intent
 import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
@@ -142,6 +141,33 @@ class TomaAccessibilityService : AccessibilityService() {
         latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
         runCatching { FlyingDropletCursor.restoreAfterShot() }
         return out
+    }
+
+    /**
+     * بيقول إيه اللي تحت نقطة معيّنة وهل بيسكرول فعلاً — عشان الاختبار يقيس الحقيقة
+     * بدل ما يقرا scrollY وهو بيشوف حاجة تانية.
+     */
+    fun scrollProbe(x: Float, y: Float): String {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return "no-root"
+        val first = findNodeAt(root, x.toInt(), y.toInt(), 0) ?: return "nothing-under"
+        var cur: AccessibilityNodeInfo? = first
+        var found: AccessibilityNodeInfo? = null
+        var depth = 0
+        while (depth < 8 && cur != null) {
+            val n = cur
+            if (n != null && runCatching { n.isScrollable }.getOrDefault(false)) {
+                found = n
+                break
+            }
+            cur = runCatching { n?.parent }.getOrNull()
+            depth += 1
+        }
+        val n = found ?: return "not-scrollable@(${x.toInt()},${y.toInt()})"
+        val cls = runCatching { n.className?.toString()?.substringAfterLast('.') }.getOrNull() ?: "?"
+        val acts = runCatching { n.actionList.map { it.id } }.getOrDefault(emptyList())
+        val fwd = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in acts
+        val back = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in acts
+        return "class=$cls | scroll-forward=$fwd | scroll-backward=$back"
     }
 
     /** باكدج اللانشر الافتراضي على الجهاز. */
