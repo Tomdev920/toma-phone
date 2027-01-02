@@ -386,14 +386,20 @@ object AgentLoop {
         val s = svc ?: return "خدمة الوصول مش شغالة — فعّلها من إعدادات أندرويد الأول"
         return when (cmd.kind) {
             "tap" -> {
-                val el = elements.getOrNull(cmd.index) ?: return "العنصر ${cmd.index} مش موجود على الشاشة"
-                // مش بندوس على صورة لو فيه اسم: بنختار الاسم/الصف، ونتأكد بعد الدوس
+                // الاسم هو الحقيقة: لو الأمر فيه اسم، بنقرا الشاشة دلوقتي وندور على الاسم.
+                // الرقم مجرد تلميح، ولو الاسم مش موجود بنفشل بدل ما ندوس رقم قديم
+                val fresh = s.dumpScreen().ifEmpty { elements }
+                val label = cmd.label
+                if (label.isNotBlank()) s.setElements(fresh)
+                val el = if (label.isBlank()) {
+                    fresh.getOrNull(cmd.index) ?: return "العنصر ${cmd.index} مش موجود على الشاشة"
+                } else null
                 val before = s.gestureCount
-                val err = TapLearn.tap(ctx, s, elements, cmd.index, cmd.label.ifBlank { el.label })
+                val err = TapLearn.tap(ctx, s, fresh, cmd.index, label.ifBlank { el?.label.orEmpty() })
                 // دوسة من غير جستشر = مافيش دوسة. عمرها ما تتقال «تم»
                 if (err == null && s.gestureCount == before) {
                     TomaLog.line("ACT", "tap-noop", "index=${cmd.index} | ${cmd.label.take(24)}")
-                    "مقدرتش أدوس على «${cmd.label.ifBlank { el.label }}» — مافيش دوسة اتنفّذت"
+                    "مقدرتش أدوس على «${cmd.label.ifBlank { el?.label.orEmpty() }}» — مافيش دوسة اتنفّذت"
                 } else err
             }
             "long_press" -> {
