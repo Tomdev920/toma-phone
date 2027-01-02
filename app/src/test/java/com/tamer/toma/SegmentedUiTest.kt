@@ -160,7 +160,8 @@ class SegmentedUiTest {
                         onWakeAnswer = {},
                         onVoiceTone = {},
                         onLanguage = {},
-                        onSwapModel = {}
+                        onSwapModel = {},
+                        onResetOnboarding = {}
                     )
                 }
             }
