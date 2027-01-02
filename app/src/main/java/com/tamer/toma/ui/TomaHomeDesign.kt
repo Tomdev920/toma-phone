@@ -22,9 +22,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.unit.Density
@@ -35,7 +33,6 @@ import androidx.compose.ui.unit.sp
 import com.tamer.toma.R
 import com.tamer.toma.access.BubbleState
 import com.tamer.toma.access.DropletBubble
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -91,51 +88,23 @@ fun TomaHomeScreen(
 }
 
 /**
- * الفقاعة هي نفس DropletBubble بتاعة التطبيق — مش رسمة جديدة.
- * بتتكبر بحجم البطل بتغيير الكثافة (فبترسم فيكتور بحجمها الكامل، مش تكبير صورة)،
- * وتسلسل الصحوة بيلفها: لفة + تطلع بره + ترجع تتسنتر، والفقاعة نفسها ما اتغيرش شكلها ولا حركتها.
+ * الفقاعة هي نفس DropletBubble بتاعة التحكم — مش رسمة جديدة.
+ * بتتكبر بحجم البطل بتغيير الكثافة (فبترسم فيكتور بحجمها الكامل، مش تكبير صورة).
+ * مفيش أي أنيميشن من عندنا: الضغط بيبدأ/يوقف الجلسة بس، والحركة الوحيدة هي حركة الفقاعة نفسها.
  */
 @Composable
 private fun HeroBubble(mood: TomaMood, amp: Float, onTap: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val spin = remember { Animatable(0f) }
-    val dx = remember { Animatable(0f) }
-    val dy = remember { Animatable(0f) }
-    var waking by remember { mutableStateOf(false) }
     val k = 2.6f
     val baseDensity = LocalDensity.current
     val interaction = remember { MutableInteractionSource() }
-
     Box(
         Modifier
             .size((84f * k).dp, (64f * k).dp)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                enabled = !waking
-            ) {
-                waking = true
-                onTap()
-                scope.launch {
-                    launch {
-                        spin.animateTo(
-                            spin.value + 720f,
-                            tween(900, easing = FastOutSlowInEasing)
-                        )
-                    }
-                    dx.animateTo(170f, tween(300, easing = FastOutSlowInEasing))
-                    dy.animateTo(-70f, tween(300, easing = FastOutSlowInEasing))
-                    dx.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
-                    dy.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
-                    spin.snapTo(spin.value % 360f)
-                    waking = false
-                }
-            }
-            .graphicsLayer {
-                translationX = dx.value.dp.toPx()
-                translationY = dy.value.dp.toPx()
-                rotationZ = spin.value
-            }
+                onClick = onTap
+            )
     ) {
         CompositionLocalProvider(
             LocalDensity provides Density(baseDensity.density * k, baseDensity.fontScale)
