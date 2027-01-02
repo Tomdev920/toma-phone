@@ -22,8 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -225,12 +223,13 @@ private fun ThinkingDots() {
 private fun Title(t: String) = Text(
     t, color = TomaOnboardingTokens.Ink, fontSize = 34.sp,
     fontWeight = FontWeight(800),
-    fontFamily = FontFamily(Font(R.font.changa_extrabold, FontWeight(800)))
+    fontFamily = TomaSettingsTokens.Wordmark
 )
 
 @Composable
 private fun Sub(t: String) = Text(
     t, color = TomaOnboardingTokens.Soft, fontSize = 15.sp,
+    fontFamily = TomaSettingsTokens.Body,
     modifier = Modifier.padding(top = 8.dp)
 )
 
@@ -238,6 +237,7 @@ private fun Sub(t: String) = Text(
 private fun MandatoryNote() = Text(
     "لازم يتفعّل عشان نكمل",
     color = TomaOnboardingTokens.Soft, fontSize = 12.sp,
+    fontFamily = TomaSettingsTokens.Body,
     modifier = Modifier.padding(top = 14.dp)
 )
 
@@ -257,6 +257,7 @@ private fun MainButton(
     ) {
         Text(
             label, fontSize = 16.sp, fontWeight = FontWeight(700),
+            fontFamily = TomaSettingsTokens.Body,
             color = if (done) Color.White else Color.Black
         )
     }
