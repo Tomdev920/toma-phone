@@ -3,10 +3,20 @@ package com.tamer.toma.ui
 // تصميم الشاشة الرئيسية فقط — لا منطق هنا.
 // الحالات تأتي من الخارج، والضغطات تخرج كأحداث.
 
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -14,28 +24,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tamer.toma.R
 import com.tamer.toma.access.BubbleState
 import com.tamer.toma.access.DropletBubble
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 enum class TomaMood { SLEEPING, WAKING, LISTENING, THINKING, EXECUTING }
 
@@ -55,12 +59,23 @@ object TomaDesign {
     )
 }
 
+/** أمثلة قصيرة بالعامية المصرية لحاجات تومة بتعملها فعلًا بأدواتها الحالية. عرض بس، مش زراير. */
+private val SUGGESTIONS = listOf(
+    "نبّهني بكرة الساعة سبعة",
+    "افتح يوتيوب",
+    "كلّم أحمد",
+    "ابعت رسالة لأمي إني جاي",
+    "اعمل سكرول تحت",
+    "دوس على زرار الإرسال",
+)
+
 @Composable
 fun TomaHomeScreen(
     mood: TomaMood,
     amp: Float,
     fullControl: Boolean,
     onBubbleTap: () -> Unit,
+    onLeave: () -> Unit,
     onModeChange: (Boolean) -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -76,12 +91,11 @@ fun TomaHomeScreen(
                 modifier = Modifier.clickable { onSettings() })
         }
         Spacer(Modifier.weight(1f))
-        HeroBubble(mood, amp, onBubbleTap)
+        HeroBubble(mood, amp, onBubbleTap, onLeave)
         Spacer(Modifier.height(28.dp))
         Text("قل مثلًا", color = TomaDesign.Soft, fontSize = 14.sp,
             fontFamily = TomaDesign.Body)
-        Text("نبّهني بكرة الساعة سبعة", color = TomaDesign.Ink, fontSize = 20.sp,
-            fontFamily = TomaDesign.Body)
+        SuggestionLine()
         Spacer(Modifier.weight(1f))
         ModeBar(fullControl, onModeChange)
     }
@@ -90,21 +104,37 @@ fun TomaHomeScreen(
 /**
  * الفقاعة هي نفس DropletBubble بتاعة التحكم — مش رسمة جديدة.
  * بتتكبر بحجم البطل بتغيير الكثافة (فبترسم فيكتور بحجمها الكامل، مش تكبير صورة).
- * مفيش أي أنيميشن من عندنا: الضغط بيبدأ/يوقف الجلسة بس، والحركة الوحيدة هي حركة الفقاعة نفسها.
+ * الضغط: بيبدأ/يوقف الجلسة، وبعدها الفقاعة بتصغر لحد حجم الفقاعة العايمة والتطبيق بيخرج،
+ * عشان تبان فقاعة واحدة طالعة من التطبيق مش فقاعتين.
  */
 @Composable
-private fun HeroBubble(mood: TomaMood, amp: Float, onTap: () -> Unit) {
+private fun HeroBubble(mood: TomaMood, amp: Float, onTap: () -> Unit, onLeave: () -> Unit) {
     val k = 2.6f
     val baseDensity = LocalDensity.current
     val interaction = remember { MutableInteractionSource() }
+    val scale = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    // حجم الفقاعة العايمة بالنسبة لحجم البطل: ٨٤ / (٨٤ × ٢٫٦)
+    val floatingScale = 1f / k
+
     Box(
         Modifier
             .size((84f * k).dp, (64f * k).dp)
             .clickable(
                 interactionSource = interaction,
-                indication = null,
-                onClick = onTap
-            )
+                indication = null
+            ) {
+                onTap()
+                scope.launch {
+                    scale.animateTo(floatingScale, tween(320, easing = FastOutSlowInEasing))
+                    onLeave()
+                    scale.snapTo(1f)
+                }
+            }
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
     ) {
         CompositionLocalProvider(
             LocalDensity provides Density(baseDensity.density * k, baseDensity.fontScale)
@@ -124,24 +154,74 @@ private fun HeroBubble(mood: TomaMood, amp: Float, onTap: () -> Unit) {
     }
 }
 
+/** اقتراح واحد كل شوية، والحالي بيطلع لفوق والجديد بيطلع من تحت مكانه. */
+@Composable
+private fun SuggestionLine() {
+    var index by remember { mutableIntStateOf(Random.nextInt(SUGGESTIONS.size)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(4500)
+            index = (index + 1) % SUGGESTIONS.size
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.Center) {
+        AnimatedContent(
+            targetState = index,
+            transitionSpec = {
+                (slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it } +
+                    fadeIn(tween(340))) togetherWith
+                    (slideOutVertically(tween(340, easing = FastOutSlowInEasing)) { -it } +
+                        fadeOut(tween(220)))
+            },
+            label = "suggestion"
+        ) { i ->
+            Text(
+                SUGGESTIONS[i], color = TomaDesign.Ink, fontSize = 20.sp,
+                fontFamily = TomaDesign.Body, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+/** الشريط الأبيض بيتزحلق بين الوضعين بدل ما ينط، ولون النص بيتدرّج مع الحركة. */
 @Composable
 private fun ModeBar(fullControl: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
+    val t by animateFloatAsState(
+        targetValue = if (fullControl) 1f else 0f,
+        animationSpec = tween(300, easing = FastOutSlowInEasing),
+        label = "mode"
+    )
+    BoxWithConstraints(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
             .background(TomaDesign.Glass).padding(6.dp)
     ) {
-        ModeItem("تحكّم كامل", fullControl, Modifier.weight(1f)) { onChange(true) }
-        ModeItem("يسألني أولًا", !fullControl, Modifier.weight(1f)) { onChange(false) }
+        val half = maxWidth / 2
+        // الاتجاه RTL: العنصر الأول («تحكّم كامل») على اليمين
+        Box(
+            Modifier
+                .offset(x = half * t)
+                .width(half)
+                .height(50.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White)
+        )
+        Row(Modifier.fillMaxWidth()) {
+            ModeItem("تحكّم كامل", fullControl, Modifier.weight(1f)) { onChange(true) }
+            ModeItem("يسألني أولًا", !fullControl, Modifier.weight(1f)) { onChange(false) }
+        }
     }
 }
 
 @Composable
 private fun ModeItem(label: String, active: Boolean, m: Modifier, onTap: () -> Unit) {
-    Box(m.clip(RoundedCornerShape(50))
-        .background(if (active) Color.White else Color.Transparent)
-        .clickable { onTap() }.padding(vertical = 14.dp),
+    val color by animateColorAsState(
+        targetValue = if (active) Color.Black else TomaDesign.Soft,
+        animationSpec = tween(300),
+        label = "modeText"
+    )
+    Box(m.height(50.dp).clip(RoundedCornerShape(50)).clickable { onTap() },
         contentAlignment = Alignment.Center) {
-        Text(label, color = if (active) Color.Black else TomaDesign.Soft,
-            fontFamily = TomaDesign.Body, fontSize = 16.sp)
+        Text(label, color = color, fontFamily = TomaDesign.Body, fontSize = 16.sp)
     }
 }

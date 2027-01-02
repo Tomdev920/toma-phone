@@ -199,6 +199,8 @@ private fun TomaRoot() {
                     com.tamer.toma.voice.VoiceLoop.toggle(ctx)
                 }
             },
+            // الضغط على الفقاعة: نفس تبديل الجلسة، وبعد ما تصغر الفقاعة التطبيق بيخرج
+            onLeave = { moveTaskToBack(true) },
             onModeChange = { on ->
                 fullControl = on
                 Prefs.setContinuous(ctx, on)
