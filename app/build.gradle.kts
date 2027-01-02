@@ -63,6 +63,15 @@ android {
   dependenciesInfo { includeInApk = false }
 }
 
+// Print each JVM test result so CI logs carry the real test listing.
+tasks.withType<Test>().configureEach {
+  testLogging {
+    events("passed", "failed", "skipped")
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    showStandardStreams = false
+  }
+}
+
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
