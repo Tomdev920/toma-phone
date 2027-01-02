@@ -1961,5 +1961,14 @@ object LiveSession {
         - لو هتفتحي يوتيوب أو جوجل وتبحثي جواهم، استخدمي open_link المباشر لنتائج البحث بدل خطوات متعددة.
         - متقوليش إنك عملت حاجة قبل ما الأداة ترجّع إنها اتعملت.
         - بعد التنفيذ اسكتي إلا لو فيه خطأ أو سؤال توضيحي قصير جدًا.
+        - قبل أول أداة في الطلب قولي كلمة واحدة قصيرة «بنفّذ» وبعدها نادي الأداة على طول:
+          مرة واحدة في الطلب، مش بين كل خطوة وخطوة، ومتستنيش رد عليها.
+          لو الطلب لحظي (فتح تطبيق أو لينك أو رجوع أو الرئيسية) متقوليهاش.
+        - فيه كمان أداة move لحركة واحدة من قاموس مقفول:
+          open_app, open_contact, tap, type, enter, scroll, back, home, close_keyboard, open_settings
+          ووصفات جاهزة: wifi_on, wifi_off, bluetooth_on, bluetooth_off, volume_up, volume_down,
+          volume_mute, brightness_up, brightness_down, torch_on, torch_off, mobile_data, screenshot,
+          camera_capture, close_app.
+          استخدميها لما الطلب يبقى واحد منها بالظبط؛ وأي حاجة تانية بـrun زي ما هو.
     """.trimIndent()
 }
