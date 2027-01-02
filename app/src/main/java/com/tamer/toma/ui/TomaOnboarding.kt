@@ -42,6 +42,28 @@ object TomaOnboardingTokens {
 
 enum class OnboardingStep { Welcome, Mic, Accessibility, Key, Ready }
 
+/** الخطوات المطلوبة فعلًا: الناقص بس، والترحيب أول و«جاهزة» آخر خطوة. */
+fun requiredOnboardingSteps(mic: Boolean, accessibility: Boolean, key: Boolean): List<OnboardingStep> =
+    buildList {
+        add(OnboardingStep.Welcome)
+        if (!mic) add(OnboardingStep.Mic)
+        if (!accessibility) add(OnboardingStep.Accessibility)
+        if (!key) add(OnboardingStep.Key)
+        add(OnboardingStep.Ready)
+    }
+
+/** الخطوة اللي بعد الحالية في قايمة الناقص — مش في الترتيب الثابت. */
+private fun nextOnboardingStep(
+    from: OnboardingStep,
+    mic: Boolean,
+    accessibility: Boolean,
+    key: Boolean
+): OnboardingStep {
+    val order = requiredOnboardingSteps(mic, accessibility, key)
+    val i = order.indexOf(from)
+    return order.getOrNull(i + 1) ?: OnboardingStep.Ready
+}
+
 @Composable
 fun TomaOnboardingScreen(
     micGranted: Boolean,
@@ -65,11 +87,11 @@ fun TomaOnboardingScreen(
     // الصلاحيات إجبارية: أول ما تتفعل تنتقل للخطوة اللي بعدها
     LaunchedEffect(micGranted) {
         if (step == OnboardingStep.Mic && micGranted)
-            step = OnboardingStep.Accessibility
+            step = nextOnboardingStep(OnboardingStep.Mic, micGranted, accessibilityOn, keySaved)
     }
     LaunchedEffect(accessibilityOn) {
         if (step == OnboardingStep.Accessibility && accessibilityOn)
-            step = OnboardingStep.Key
+            step = nextOnboardingStep(OnboardingStep.Accessibility, micGranted, accessibilityOn, keySaved)
     }
     // step في المفتاح: لو فيه مفتاح محفوظ من الأول، الخطوة بتتخطى أول ما نوصلها
     LaunchedEffect(step, keySaved) {
@@ -82,7 +104,7 @@ fun TomaOnboardingScreen(
             .padding(horizontal = 28.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        StepDots(step)
+        StepDots(step, requiredOnboardingSteps(micGranted, accessibilityOn, keySaved))
         Spacer(Modifier.weight(1f))
 
         // القطرة: نايمة في الترحيب وبتصحى، وبتتغير حالتها كل خطوة
@@ -109,7 +131,11 @@ fun TomaOnboardingScreen(
                 Title("تومة")
                 Sub("مساعدك اللي يسمعك وينفذ")
                 Spacer(Modifier.height(40.dp))
-                MainButton("يلا نبدأ") { step = OnboardingStep.Mic }
+                MainButton("يلا نبدأ") {
+                    step = nextOnboardingStep(
+                        OnboardingStep.Welcome, micGranted, accessibilityOn, keySaved
+                    )
+                }
             }
             OnboardingStep.Mic -> {
                 Title("خليني أسمعك")
@@ -226,9 +252,9 @@ fun TomaOnboardingScreen(
 }
 
 @Composable
-private fun StepDots(step: OnboardingStep) {
+private fun StepDots(step: OnboardingStep, steps: List<OnboardingStep>) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OnboardingStep.entries.forEach { s ->
+        steps.forEach { s ->
             Box(
                 Modifier.size(if (s == step) 10.dp else 7.dp)
                     .clip(CircleShape)
