@@ -106,14 +106,31 @@ object MoveLoop {
     /** الحركة المسمّاة → سطر واحد للّوج. */
     private fun show(verb: String, arg: String): String = if (arg.isBlank()) verb else "$verb $arg"
 
-    /** تنفيذ حركة واحدة بالتحقق. */
+    /** كل الأسماء المقبولة في أداة move: الحركات البدائية + الوصفات. */
+    val ALL_NAMES: List<String> = VERBS + MoveRecipes.IDS
+
+    /** تنفيذ حركة واحدة بالتحقق. لو الاسم وصفة، بتروح لـ[MoveRecipes]. */
     suspend fun run(ctx: Context, verbRaw: String, argRaw: String): Result = withContext(Dispatchers.Default) {
+        val id = verbRaw.trim().lowercase()
+        if (id in VERBS) return@withContext runPrimitive(ctx, id, argRaw)
+        val recipe = MoveRecipes.byId(id)
+            ?: return@withContext Result(
+                false,
+                "«$id» مش من القاموس ولا وصفة معروفة. المسموح: ${ALL_NAMES.joinToString(", ")}",
+                false
+            )
+        val out = MoveRecipes.run(ctx, recipe, argRaw.trim())
+        Result(out.ok, out.text, !out.ok)
+    }
+
+    /** الحركة البدائية بالتحقق (الوصفات بتناديها خطوة خطوة). */
+    suspend fun runPrimitive(ctx: Context, verbRaw: String, argRaw: String): Result = withContext(Dispatchers.Default) {
         val verb = verbRaw.trim().lowercase()
         val arg = argRaw.trim()
         if (verb !in VERBS) {
             return@withContext Result(
                 false,
-                "«$verb» مش من القاموس. المسموح: ${VERBS.joinToString(", ")}",
+                "«$verb» مش من القاموس. المسموح: ${ALL_NAMES.joinToString(", ")}",
                 false
             )
         }

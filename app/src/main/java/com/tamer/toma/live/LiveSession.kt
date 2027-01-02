@@ -1362,7 +1362,7 @@ object LiveSession {
                                                         .put(
                                                             "verb",
                                                             JSONObject().put("type", "STRING")
-                                                                .put("enum", JSONArray(com.tamer.toma.access.MoveLoop.VERBS))
+                                                                .put("enum", JSONArray(com.tamer.toma.access.MoveLoop.ALL_NAMES))
                                                                 .put("description", "اسم الحركة من القاموس")
                                                         )
                                                         .put(
