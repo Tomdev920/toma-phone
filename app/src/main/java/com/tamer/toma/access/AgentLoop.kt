@@ -229,11 +229,15 @@ object AgentLoop {
      * بتنفّذ سطور أوامر على الشاشة الحالية وبترجّع ملخص الشاشة بعدها.
      * ده اللي أداة Live بتنادي عليه — نفس المنفّذ بالظبط.
      */
+    /** كلام تامر نفسه في الطلب الحالي — أي اسم اتصال لازم يكون منه. */
+    @Volatile private var spokenRequest: String = ""
+
     suspend fun runLines(
         ctx: Context,
         lines: List<String>,
         request: String = ""
     ): String = withContext(Dispatchers.Default) {
+        spokenRequest = request
         // نفس الحركة على نفس العنصر مرتين في الأمر الواحد = ممنوع
         val seenActions = HashSet<String>()
         val appCtx = ctx.applicationContext
@@ -361,6 +365,17 @@ object AgentLoop {
         cmd: Cmd,
         elements: List<UiElement>
     ): String? {
+        // الاتصال/الرسالة: الاسم لازم يكون من كلام تامر، مش اسم من دماغ الموديل
+        if (cmd.kind == "call" || cmd.kind == "sms") {
+            val name = com.tamer.toma.data.TomaNames.normalize(cmd.text)
+            val said = com.tamer.toma.data.TomaNames.normalize(spokenRequest)
+            val digits = cmd.text.count { it.isDigit() }
+            val fromUser = name.isNotBlank() && said.contains(name)
+            if (!fromUser && digits < 5) {
+                TomaLog.line("CALL", "name-not-spoken", "asked='${cmd.text.take(30)}' | said='${spokenRequest.take(40)}'")
+                return "الاسم «${cmd.text}» مش من كلام تامر — استخدم نفس الاسم اللي قاله بالظبط"
+            }
+        }
         // الطريق المباشر
         val direct = directPlan(cmd)
         if (direct != null) {
