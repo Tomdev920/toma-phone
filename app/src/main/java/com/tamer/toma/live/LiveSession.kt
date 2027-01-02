@@ -359,6 +359,8 @@ object LiveSession {
      * الفقاعة مابتعرضهوش: المستخدم ما يسمعش فعل ماحصلش.
      */
     @Volatile private var toolCallsThisTurn = 0
+    /** اترفض ادّعاء في النوبة دي؟ بعدها الكلام بيقف لحد ما أداة تتنفّذ فعلاً. */
+    @Volatile private var claimRejectedThisTurn = false
 
     private val CLAIM_WORDS = listOf(
         "دورت", "بحثت", "فتحت", "دوست", "ضغطت", "قفلت", "قفلته", "بعتت", "بعت",
@@ -404,7 +406,13 @@ object LiveSession {
         val t = text.trim()
         if (t.isEmpty()) return
         // ادّعاء فعل من غير أداة: بيترمي ومابيتقالش
+        // بعد أول رفض: مفيش كلام خالص لحد ما أداة تتنفّذ. إعادة الصياغة ممنوعة
+        if (claimRejectedThisTurn && toolCallsThisTurn == 0) {
+            TomaLog.line("CLAIM", "muted", "toolCalls=0 | ${t.take(40)}")
+            return
+        }
         if (toolCallsThisTurn == 0 && looksLikeClaim(t)) {
+            claimRejectedThisTurn = true
             TomaLog.line("CLAIM", "rejected", "toolCalls=0 | ${t.take(60)}")
             return
         }
@@ -1780,6 +1788,7 @@ object LiveSession {
                 saidText = ""
                 turnArmed = false
                 toolCallsThisTurn = 0
+                claimRejectedThisTurn = false
                 val heardThisTurn = turnHeard
                 turnHeard = ""
                 energySeen = false
@@ -1809,7 +1818,10 @@ object LiveSession {
             }
             // أداة: معالجة جميع functionCalls في الرسالة (وليس الأول فقط)
             val calls = o.optJSONObject("toolCall")?.optJSONArray("functionCalls")
-            if (calls != null && calls.length() > 0) toolCallsThisTurn += 1
+            if (calls != null && calls.length() > 0) {
+                toolCallsThisTurn += 1
+                claimRejectedThisTurn = false
+            }
             if (calls != null && calls.length() > 0 &&
                 !turnArmed && SystemClock.elapsedRealtime() > armedUntil
             ) {

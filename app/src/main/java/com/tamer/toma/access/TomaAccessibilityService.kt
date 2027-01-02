@@ -577,7 +577,11 @@ class TomaAccessibilityService : AccessibilityService() {
      * والتطبيق قدامه على الشاشة.
      */
     private fun resolvePackage(raw: String): String? {
-        val apps = installedApps()
+        // باكدجات العيّنة (com.example.*) مش تطبيقات حقيقية — الموديل بياخد اسم من الوصف
+        // وممنوع يفتح حاجة بسببها
+        val apps = installedApps().filterNot {
+            it.first.startsWith("com.example", true) || it.first.contains("example", true)
+        }
         if (apps.isEmpty()) {
             TomaLog.line("APPS", "resolve", "from=$raw | الفهرس فاضي — مش هقدر أطابق")
             return null

@@ -361,6 +361,10 @@ object Instant {
                     ?.first
             }
         if (exact != null) return Hit("app", exact.pkg, "فتحت ${exact.label}")
+        TomaLog.line(
+            "INSTANT", "app-miss",
+            "target=$target | names=${names.joinToString(",")} | apps=${apps.size}"
+        )
 
         // ٢) موقع معروف
         val site = SITES.firstOrNull { (name, _, _) ->
