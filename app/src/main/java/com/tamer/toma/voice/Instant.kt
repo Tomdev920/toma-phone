@@ -96,6 +96,26 @@ object Instant {
         .replace(Regex("[اويىهء]"), "")
     private val CLOSE_VERBS = listOf("اقفل التطبيق", "اقفل", "close app")
 
+    /** التطبيق اللي قدام ليه بحث جوّاه؟ (أو مش launcher/متصفح) — سيب البحث للموديل. */
+    private fun searchableForeground(ctx: Context): Boolean {
+        val pkg = runCatching {
+            com.tamer.toma.access.TomaAccessibilityService.instance?.currentPackage().orEmpty()
+        }.getOrDefault("")
+        if (pkg.isBlank()) return false
+        if (pkg == ctx.packageName) return false
+        // المتصفحات واللانشر: البحث اللحظي مسموح
+        val browser = pkg.contains("chrome") || pkg.contains("browser") || pkg.contains("firefox") ||
+            pkg.contains("opera") || pkg.contains("edge") || pkg.contains("samsung.android.app.sbrowser")
+        if (browser) return false
+        val launcher = runCatching {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            ctx.packageManager.resolveActivity(i, 0)?.activityInfo?.packageName
+        }.getOrNull().orEmpty()
+        if (pkg == launcher) return false
+        // أي تطبيق تاني = ليه بحثه، بلاش نخطفه
+        return true
+    }
+
     private fun normDigits(s: String): String = buildString(s.length) {
         for (ch in s) {
             append(
@@ -259,6 +279,9 @@ object Instant {
             Regex("^(?:افتح جوجل و?(?:ابحث عن|دور علي)|ابحث في جوجل عن|دور في جوجل علي|ابحث عن|دور علي) (.+?)(?: في جوجل| علي جوجل)?$") to
                 { q: String ->
                     if (q.contains("يوتيوب")) Hit("link", "https://m.youtube.com/results?search_query=${Uri.encode(q.replace("في يوتيوب", "").replace("علي يوتيوب", "").replace("يوتيوب", "").trim())}", "بدور في يوتيوب")
+                    // «ابحث عن» جوه تطبيق ليه بحث بتاعه (أمازون/واتساب/يوتيوب…) ممنوع يتحوّل لجوجل.
+                    // البحث اللحظي ده للـlauncher أو المتصفح بس.
+                    else if (ctx != null && searchableForeground(ctx)) null
                     else Hit("link", "https://www.google.com/search?q=${Uri.encode(q)}", "بدور في جوجل على $q")
                 },
             Regex("^(?:ابحث في الخرايط عن|دور في الخرايط علي|دور علي مكان|فين مكان) (.+)$") to

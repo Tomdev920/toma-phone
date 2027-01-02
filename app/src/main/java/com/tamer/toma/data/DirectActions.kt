@@ -626,6 +626,8 @@ object DirectActions {
         if (handler == null) return Res(false, "مفيش تطبيق على الجهاز يفتح الرابط ده")
         val before = foregroundPkg()
         val serialBefore = com.tamer.toma.access.TomaAccessibilityService.instance?.windowSerial ?: 0L
+        // بصمة محتوى الشاشة: نفس التطبيق ممكن يحدّث النتايج من غير ما الباكدج أو النافذة يتغيروا
+        val fpBefore = screenFingerprint()
         val fired = open(ctx, intent)
         TomaLog.line("NEXTV", "url-fired", "url=$url | fired=$fired | before=$before")
         if (!fired) return Res(false, "مقدرتش أفتح الرابط — أندرويد رفض الطلب")
@@ -646,8 +648,26 @@ object DirectActions {
             return Res(true, "فتحت الرابط جوه ${foregroundPkg().substringAfterLast('.')}")
         }
         TomaLog.line("NEXTV", "url", "url=$url | after=${foregroundPkg()} | unchanged")
-        // الشاشة ما اتغيرتش خالص: ده فشل تنقّل، ولازم يوقف السلسلة مش يكمّل عليها
+        // نفس التطبيق ونفس النافذة: نشوف المحتوى نفسه اتغيّر ولا لأ (بحد أقصى ١.٥ ثانية)
+        val until = System.currentTimeMillis() + 1500
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(250)
+            if (screenFingerprint() != fpBefore) {
+                TomaLog.line("NEXTV", "url", "url=$url | same-pkg | content-changed")
+                return Res(true, "فتحت الرابط جوه ${foregroundPkg().substringAfterLast('.')}")
+            }
+        }
+        // المحتوى زي ما هو بعد الانتظار: ده فشل تنقّل، ولازم يوقف السلسلة مش يكمّل عليها
+        TomaLog.line("NEXTV", "url", "url=$url | same-pkg | content-same")
         return Res(false, "الرابط ما فتحش — الشاشة زي ما هي، فوقفت")
+    }
+
+    /** بصمة محتوى الشاشة: عدد العناصر + هاش الأسماء الظاهرة. */
+    private fun screenFingerprint(): Int {
+        val svc = com.tamer.toma.access.TomaAccessibilityService.instance ?: return 0
+        val els = runCatching { svc.dumpScreen() }.getOrDefault(emptyList())
+        val labels = els.take(40).joinToString("|") { it.label.take(20) }
+        return (els.size * 31) + labels.hashCode()
     }
 
     private fun media(ctx: Context, p: Planner.Plan): Res {
