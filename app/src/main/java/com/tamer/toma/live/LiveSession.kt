@@ -353,15 +353,16 @@ object LiveSession {
     /** الجلسة الحالية نص ولا صوت — بيتسجّل في اللوج. */
     @Volatile private var lastSpokenText = ""
 
-    /** الشاشة مقفولة أو التطبيق مش قدام: الوقت اللي لازم يسمع فيه. */
-    private fun shouldSpeak(): Boolean {
-        val ctx = appCtx ?: return false
-        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val screenOn = runCatching { pm?.isInteractive ?: true }.getOrDefault(true)
-        if (!screenOn) return true
-        val fg = runCatching { com.tamer.toma.access.TomaAccessibilityService.instance?.currentPackage() }
-            .getOrNull().orEmpty()
-        return fg.isNotEmpty() && fg != ctx.packageName
+    /** الصوت مقفول افتراضيًا في كل الحالات. بيتفتح لدور واحد بس لما يقول «اتكلم». */
+    @Volatile private var speakOnce = false
+
+    private fun shouldSpeak(): Boolean = speakOnce
+
+    /** «اتكلم / اتكلمي» = الدور الجاي بصوت، وبعدها يرجع نص. */
+    private fun isSpeakRequest(raw: String): Boolean {
+        val t = raw.lowercase()
+        return t.contains("اتكلم") || t.contains("إتكلم") || t.contains("تكلمي") ||
+            t.contains("قول بصوت") || t.contains("بالصوت") || t.contains("speak")
     }
 
     /** رد الموديل النصي: بيظهر في الفقاعة، وبيتقال بس لو لازم يسمعه. */
@@ -371,7 +372,8 @@ object LiveSession {
         com.tamer.toma.voice.VoiceRunner.setSayText(t.take(400))
         if (shouldSpeak() && t != lastSpokenText) {
             lastSpokenText = t
-            TomaLog.line("LIVE", "text-speak", "screen-off/background | ${t.take(40)}")
+            speakOnce = false // دور واحد بس بالصوت
+            TomaLog.line("LIVE", "speak-once", "requested | ${t.take(40)}")
             runCatching { com.tamer.toma.voice.VoiceController.speak(t) }
         } else {
             TomaLog.line("LIVE", "text-out", t.take(60))
@@ -399,9 +401,8 @@ object LiveSession {
         TomaLog.line("LIVE", "model", "$model | ${candIndex + 1}/${candidates.size}")
 
         appCtx = app
-        // نص أولًا. الصوت (بصوت تومة الطبيعي) بس لو الشاشة مقفولة أو التطبيق مش قدام
-        // وقت الفتح — زي لما يتكلم وهو الموبايل في جيبه.
-        textOut = !shouldSpeak()
+        // نص في كل الحالات. الصوت مابيرجعش غير لما يقول «اتكلم»، ولدور واحد بس.
+        textOut = true
         TomaLog.line("LIVE", "output-mode", if (textOut) "text" else "audio")
         active.set(true)
         startedAt = SystemClock.elapsedRealtime()
@@ -1653,6 +1654,10 @@ object LiveSession {
                         confirmed = false
                         TomaLog.line("GATE", "confirm", "$verb | resumed=false | no-lines")
                     }
+                }
+                if (LiveSession.isSpeakRequest(it)) {
+                    LiveSession.speakOnce = true
+                    TomaLog.line("LIVE", "speak-once", "requested-by-voice")
                 }
                 heardText = (heardText + it)
                 TomaLog.line("LIVE", "heard", it.take(160))
