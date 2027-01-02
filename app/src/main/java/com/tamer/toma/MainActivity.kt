@@ -225,10 +225,22 @@ private fun TomaAppRoot() {
             loaded = true
         }
     }
-    val done = com.tamer.toma.ui.OnboardingFlow.done.value
-    if (!done) {
+    // البوابة على الحالة الحقيقية مش على علم «شوفتها مرة»: لو المايك وخدمة الوصول
+    // والمفتاح موجودين، الرئيسية على طول. العلم بيمنع التكرار بس لما الحالة ناقصة فعلًا.
+    val tick by onboardTick
+    val ready = remember(tick, loaded) {
+        val mic = ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val a11y = TomaAccessibilityService.isConnected()
+        val key = Prefs.hasKey(ctx)
+        mic && a11y && key
+    }
+    if (!ready) {
         OnboardingHost()
     } else {
+        if (!com.tamer.toma.ui.OnboardingFlow.done.value) {
+            LaunchedEffect(Unit) { com.tamer.toma.ui.OnboardingFlow.finish(ctx) }
+        }
         TomaRoot()
     }
 }

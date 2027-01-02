@@ -7,7 +7,8 @@ package com.tamer.toma.ui
 // كل عنصر يخرج كحدث، والحالة تأتي من الخارج.
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -87,9 +88,10 @@ fun TomaOnboardingScreen(
         // القطرة: نايمة في الترحيب وبتصحى، وبتتغير حالتها كل خطوة
         // النوم موجات قصيرة، السماع موجات بتتحرك، الوصول موجة مسح،
         // المفتاح فقاعات تفكير، جاهزة نطة وموجات عالية.
+        // في الآخر القطرة بتكبر لحجم البطل بحركة، مش نقلة — وبعدها بترجع لمكانها في الرئيسية
         val scale by animateFloatAsState(
-            if (step == OnboardingStep.Ready) 1.08f else 1f,
-            spring(dampingRatio = 0.6f, stiffness = 300f), label = "bubble"
+            if (step == OnboardingStep.Ready) 1.7f else 1f,
+            tween(durationMillis = 420, easing = FastOutSlowInEasing), label = "bubble"
         )
         // مساحة محفوظة للقطرة: العنوان بينزل تحتها ومابيتغطاش
         Box(
