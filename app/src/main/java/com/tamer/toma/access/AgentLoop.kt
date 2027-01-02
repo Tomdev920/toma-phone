@@ -416,7 +416,13 @@ object AgentLoop {
             "type" -> {
                 if (cmd.text.isEmpty()) return "مفيش نص أكتبه"
                 typedSoFar = cmd.text
-                if (!s.typeInto(cmd.index, cmd.text)) "مفيش خانة كتابة على الشاشة" else null
+                // النتيجة مصنّفة: متأكد / اتبعت ومش قادرين نقرا / مش عارف / فشل.
+                // «مش عارف» مش نجاح، ومابيتقالش عليها «تم».
+                val r = s.typeIntoVerified(cmd.index, cmd.text)
+                if (!r.ok) {
+                    typedSoFar = ""
+                    "الكتابة مانجحتش (${r.word}) — النص مش في الخانة"
+                } else null
             }
             "clear" -> {
                 // تفريغ الخانة: ACTION_SET_TEXT فاضي، وبعدها تحديد الكل ومسح

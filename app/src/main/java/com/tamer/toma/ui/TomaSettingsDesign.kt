@@ -65,6 +65,7 @@ val TOMA_LANGUAGE_RES = listOf(R.string.lang_ar, R.string.lang_en)
 fun TomaSettingsScreen(
     accessibilityOn: Boolean,
     accessibilityHint: String,
+    imeOn: Boolean,
     keySaved: Boolean,
     modelLabel: String,
     bubbleOn: Boolean,
@@ -80,6 +81,7 @@ fun TomaSettingsScreen(
     language: Int,             // ٠ العربية، ١ English
     onBack: () -> Unit,
     onAccessibilitySettings: () -> Unit,
+    onImeSettings: () -> Unit,
     onChangeKey: (String) -> Unit,
     onKeyEdit: (String) -> Unit,
     onCheckKey: () -> Unit,
@@ -249,6 +251,12 @@ fun TomaSettingsScreen(
                 if (accessibilityOn) stringResource(R.string.perm_access_on)
                 else accessibilityHint.ifBlank { stringResource(R.string.perm_access_off) },
                 stringResource(R.string.act_open_access), onAccessibilitySettings
+            )
+            PermissionRow(
+                "كيبورد تومة",
+                if (imeOn) "مفعّل — تومة تكتب في أي خانة، حتى اللي مش بتقبل كتابة عادية."
+                else "مقفول. من غيره تومة مش بتعرف تكتب في خانات زي «مراسلة...» في هونستا.",
+                "افتح الإعدادات", onImeSettings
             )
             PermissionRow(
                 stringResource(R.string.perm_key),

@@ -2,45 +2,105 @@ package com.tamer.toma.input
 
 import android.inputmethodservice.InputMethodService
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
+import android.view.inputmethod.ExtractedTextRequest
 import com.tamer.toma.data.TomaLog
 
 /**
  * InputMethod صغير: بيتفعّل زي أي كيبورد، ومابيعرضش كيبورد خالص.
- * لما يكون مفعّل، تومة بتكتب عن طريقه بـInputConnection بدل ACTION_SET_TEXT —
- * ده بيشتغل في الخانات اللي بترفض ACTION_SET_TEXT (WebView، حقول كومبوز).
- * تفعيله مرة واحدة من إعدادات أندرويد (زي أي كيبورد).
+ * لما يكون مفعّل ومختار، تومة بتكتب عن طريقه بـInputConnection بدل ACTION_SET_TEXT —
+ * وده الطريق الوحيد اللي بيشتغل في خانات WebView وCompose اللي بترفض ACTION_SET_TEXT
+ * (زي خانة «مراسلة...» في هونستا، اللي بترجّع true وبتفضل فاضية).
+ *
+ * كل كتابة ليها قراءة قبل وبعد: مفيش «تم» من غير ما نشوف النص في الخانة.
  */
 class TomaIme : InputMethodService() {
 
     companion object {
         @Volatile private var instance: TomaIme? = null
+        @Volatile private var lastLoggedState: String = ""
+
         fun isReady(): Boolean = instance?.currentInputConnection != null
 
-        /**
-         * بيكتب بالـInputMethod في خانة **ماسكة التركيز** بس.
-         * لو الخانة مش ماسكة التركيز بنرجّع false ونكمّل بـACTION_SET_TEXT،
-         * عشان ما نكتبش في خانة غير اللي الموديل اختارها.
-         */
-        /** الكيبورد بتاعنا متفعّل فعلًا؟ (بنقرا القايمة، مش بنستنى حاجة) */
-        fun isEnabled(ctx: android.content.Context): Boolean {
+        fun imeId(ctx: android.content.Context): String =
+            "${ctx.packageName}/${TomaIme::class.java.name}"
+
+        /** الكيبورد بتاعنا متفعّل في إعدادات أندرويد؟ */
+        fun isEnabled(ctx: android.content.Context): Boolean = runCatching {
             val enabled = android.provider.Settings.Secure.getString(
                 ctx.contentResolver, android.provider.Settings.Secure.ENABLED_INPUT_METHODS
             ).orEmpty()
-            val id = "${ctx.packageName}/${TomaIme::class.java.name}"
-            return enabled.contains(id)
+            enabled.contains(imeId(ctx))
+        }.getOrDefault(false)
+
+        /** الكيبورد بتاعنا هو المختار دلوقتي (اللي بيظهر لما خانة تتلمس)؟ */
+        fun isSelected(ctx: android.content.Context): Boolean = runCatching {
+            val cur = android.provider.Settings.Secure.getString(
+                ctx.contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD
+            ).orEmpty()
+            cur == imeId(ctx)
+        }.getOrDefault(false)
+
+        fun state(ctx: android.content.Context): String =
+            "enabled=${isEnabled(ctx)} | selected=${isSelected(ctx)} | conn=${isReady()}"
+
+        /**
+         * محاولة تخليه المختار لو هو متفعّل بس مش مختار.
+         * بيرجّع الحالة بعده — والحالة هي الحكم، مش نجاح النداء.
+         * بيتسجّل بس لما الحالة تتغيّر، عشان اللوج ما يتزحمش.
+         */
+        fun prepare(ctx: android.content.Context): String {
+            val before = state(ctx)
+            if (isEnabled(ctx) && !isSelected(ctx)) {
+                runCatching {
+                    val imm = ctx.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                    imm?.setInputMethod(null, imeId(ctx))
+                }.onFailure { TomaLog.line("IME", "select-failed", (it.message ?: it.javaClass.simpleName).take(80)) }
+                Thread.sleep(180)
+            }
+            val after = state(ctx)
+            if (after != lastLoggedState) {
+                lastLoggedState = after
+                TomaLog.line("IME", "state", "before=$before | after=$after")
+            }
+            return after
         }
 
-        fun commit(ctx: android.content.Context, node: AccessibilityNodeInfo, text: String): Boolean {
-            val ime = instance ?: return false
-            if (!isReady()) return false
-            if (!isEnabled(ctx)) return false
-            if (!node.isEditable) return false
-            val focused = runCatching { node.isFocused }.getOrDefault(false)
-            if (!focused) return false
-            return ime.type(text)
+        /**
+         * كتابة في الخانة اللي ماسكة التركيز عن طريق الـInputConnection،
+         * بقراءة قبل وبعد، ومحاولة تانية بعد ١٠٠ملي بس لو الخانة فضلت فاضية
+         * (عشان ما نكتبش النص مرتين).
+         */
+        fun typeVerified(text: String): TypeResult {
+            val ime = instance ?: return TypeResult(TypeOutcome.CommitOutcomeUnknown, "no-ime")
+            val ic = ime.currentInputConnection
+                ?: return TypeResult(TypeOutcome.CommitOutcomeUnknown, "no-connection")
+            fun read(): String? = runCatching {
+                ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString()
+            }.getOrNull()
+
+            var sawReadable = read() != null
+            var committed = false
+            var last = ""
+            for (attempt in 1..2) {
+                committed = runCatching { ic.commitText(text, 1) }.getOrDefault(false) || committed
+                Thread.sleep(100)
+                if (ime.currentInputConnection !== ic) {
+                    return TypeResult(TypeOutcome.InputSessionChanged, "ime-$attempt-session")
+                }
+                val after = read()
+                if (after != null) {
+                    sawReadable = true
+                    last = after
+                    if (after.contains(text)) return TypeResult(TypeOutcome.Verified, "ime-$attempt", after.take(60))
+                }
+                // المحاولة التانية بس لو الخانة لسه فاضية — مش هنكرّر النص على نص موجود
+                if (attempt == 1 && last.isNotBlank()) break
+            }
+            return when {
+                !sawReadable -> TypeResult(TypeOutcome.CommitOutcomeUnknown, "ime-notext")
+                committed -> TypeResult(TypeOutcome.AcceptedUnverified, "ime-nomatch", last.take(60))
+                else -> TypeResult(TypeOutcome.Rejected, "ime-rejected", last.take(60))
+            }
         }
     }
 
@@ -57,26 +117,8 @@ class TomaIme : InputMethodService() {
 
     override fun onCreateInputView(): View? = null
 
-    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+    override fun onStartInput(attribute: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         instance = this
-    }
-
-    /**
-     * بيكتب في الخانة اللي ماسكة التركيز. بيرجّع false لو الكيبورد مش مفعّل
-     * أو مفيش InputConnection — وساعتها التطبيق بيرجع لـACTION_SET_TEXT.
-     */
-    fun type(text: String): Boolean {
-        val ic: InputConnection = currentInputConnection ?: return false
-        return runCatching {
-            ic.commitText(text, 1)
-            true
-        }.getOrDefault(false)
-    }
-
-    /** بيفوكس العنصر اللي إحنا عايزينه الأول، وبعدها بيكتب. */
-    fun typeIntoNode(node: AccessibilityNodeInfo, text: String): Boolean {
-        if (!node.isEditable) return false
-        return type(text)
     }
 }

@@ -8,6 +8,9 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.tamer.toma.data.Prefs
 import com.tamer.toma.data.TomaLog
+import com.tamer.toma.input.TomaIme
+import com.tamer.toma.input.TypeOutcome
+import com.tamer.toma.input.TypeResult
 
 /**
  * الخدمة اللي بتشوف الشاشة وتلمس بدال المستخدم.
@@ -305,7 +308,14 @@ class TomaAccessibilityService : AccessibilityService() {
         ).any { t.contains(it) }
     }
 
-    fun typeInto(index: Int, text: String): Boolean {
+    fun typeInto(index: Int, text: String): Boolean = typeIntoVerified(index, text).ok
+
+    /**
+     * كتابة بإثبات — الترتيب: تركيز الخانة → كيبورد تومة (InputConnection) →
+     * ACTION_SET_TEXT → لصق. بعد كل خطوة بنقرا الخانة، والنتيجة مصنّفة مش boolean.
+     * السبب: ACTION_SET_TEXT بيرجّع true وهو مش كاتب حرف في خانات WebView وCompose.
+     */
+    fun typeIntoVerified(index: Int, text: String): TypeResult {
         val started = System.currentTimeMillis()
         var target = resolveField(index)
         // خانة حقيقية بس أندرويد مش معرّفها editable (زي «مراسلة...» في Honista):
@@ -322,12 +332,112 @@ class TomaAccessibilityService : AccessibilityService() {
         }
         if (target == null) {
             TomaLog.line("TYPE", "no-field", "index=$index | ${System.currentTimeMillis() - started}ms")
-            return false
+            return TypeResult(TypeOutcome.Rejected, "no-field")
         }
-        val ok = writeTo(target, index, text)
-        TomaLog.line("TYPE", "result", "index=$index | ok=$ok | ${System.currentTimeMillis() - started}ms")
-        return ok
+
+        // smart cast: target اتحقّق فوق، وبنمسكه في val عشان نستخدمه جوه lambdas
+        val field: AccessibilityNodeInfo = target
+
+        // ١) كيبورد تومة: الأول لأنه الوحيد اللي بيشتغل في WebView وCompose.
+        // الخانة لازم تكون ماسكة التركيز — الـInputConnection بيكتب في اللي ماسك التركيز بس.
+        // لو الكيبورد مش متفعّل، مش بنعمل دوسة زيادة: ACTION_SET_TEXT على طول.
+        val imeAvailable = TomaIme.isEnabled(this)
+        if (imeAvailable) focusForTyping(field)
+
+        // ٢) الكتابة بالكيبورد
+        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (imeAvailable && focused != null && sameBounds(field, focused)) {
+            val r = TomaIme.typeVerified(text)
+            TomaLog.line("TYPE", "ime", "index=$index | ${r.word} | ${r.how} | ${r.got.take(16)}")
+            if (r.outcome == TypeOutcome.Verified) {
+                TomaLog.line("TYPE", "result", "index=$index | ${r.word} | ${r.how} | ${System.currentTimeMillis() - started}ms")
+                return r
+            }
+            if (r.outcome == TypeOutcome.InputSessionChanged) {
+                TomaLog.line("TYPE", "result", "index=$index | ${r.word} | ${System.currentTimeMillis() - started}ms")
+                return r
+            }
+            // الكيبورد مش بيورّي نص نقراه → نقرا الشجرة نفسها
+            val seen = readFocusedText()
+            if (seen.contains(text)) {
+                TomaLog.line("TYPE", "result", "index=$index | verified | ime+node | ${System.currentTimeMillis() - started}ms")
+                return TypeResult(TypeOutcome.Verified, "ime+node")
+            }
+            if (r.outcome == TypeOutcome.AcceptedUnverified && seen.isNotBlank()) {
+                TomaLog.line("TYPE", "result", "index=$index | accepted-unverified | ime+node-nomatch | ${System.currentTimeMillis() - started}ms")
+                return TypeResult(TypeOutcome.AcceptedUnverified, "ime+node-nomatch", seen.take(40))
+            }
+        }
+
+        // ٣) ACTION_SET_TEXT، وبعدها قراءة
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val set = runCatching {
+            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }.getOrDefault(false)
+        Thread.sleep(120)
+        var readback = readFocusedText().ifBlank { nodeTextAt(index) }
+        TomaLog.line("TYPE", "set-text", "index=$index | ok=$set | readback=${readback.take(20)}")
+        if (readback.contains(text)) {
+            TomaLog.line("TYPE", "result", "index=$index | verified | set-text | ${System.currentTimeMillis() - started}ms")
+            return TypeResult(TypeOutcome.Verified, "set-text")
+        }
+
+        // ٤) لصق من الحافظة
+        val pasted = runCatching {
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("toma", text))
+            field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }.getOrDefault(false)
+        Thread.sleep(150)
+        readback = readFocusedText().ifBlank { nodeTextAt(index) }
+        TomaLog.line("TYPE", "paste", "index=$index | ok=$pasted | readback=${readback.take(20)}")
+        if (readback.contains(text)) {
+            TomaLog.line("TYPE", "result", "index=$index | verified | paste | ${System.currentTimeMillis() - started}ms")
+            return TypeResult(TypeOutcome.Verified, "paste")
+        }
+
+        val out = if (set || pasted) TypeResult(TypeOutcome.AcceptedUnverified, "unreadable", readback.take(40))
+        else TypeResult(TypeOutcome.Rejected, "no-write")
+        TomaLog.line("TYPE", "result", "index=$index | ${out.word} | ${System.currentTimeMillis() - started}ms")
+        return out
     }
+
+    /** الخانة ماسكة التركيز؟ لو لأ: تركيز مباشر، وبعده دوسة في نصها. */
+    private fun focusForTyping(target: AccessibilityNodeInfo) {
+        if (runCatching { target.isFocused }.getOrDefault(false)) return
+        runCatching { target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        Thread.sleep(120)
+        if (runCatching { target.isFocused }.getOrDefault(false)) return
+        val b = android.graphics.Rect()
+        if (runCatching { target.getBoundsInScreen(b) }.isSuccess && b.width() > 0 && b.height() > 0) {
+            tapAt(b.centerX().toFloat(), b.centerY().toFloat())
+            Thread.sleep(300)
+        }
+    }
+
+    private fun sameBounds(a: AccessibilityNodeInfo, b: AccessibilityNodeInfo): Boolean {
+        val ra = android.graphics.Rect()
+        val rb = android.graphics.Rect()
+        if (!runCatching { a.getBoundsInScreen(ra) }.isSuccess) return false
+        if (!runCatching { b.getBoundsInScreen(rb) }.isSuccess) return false
+        return ra == rb
+    }
+
+    /** نص الخانة اللي ماسكة التركيز من الشجرة. WebView بيرجّع فاضي — ده «مش قادرين نقرا»، مش فشل. */
+    private fun readFocusedText(): String = runCatching {
+        findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.text?.toString().orEmpty()
+    }.getOrDefault("")
+
+    /** نص العنصر رقم index من قراءة جديدة للشجرة. */
+    private fun nodeTextAt(index: Int): String = runCatching {
+        val el = lastElements.getOrNull(index) ?: return ""
+        val root = rootInActiveWindow ?: return ""
+        val node = findNodeAt(root, el.bounds.centerX(), el.bounds.centerY(), 0) ?: return ""
+        node.text?.toString().orEmpty().ifBlank { findFirstEditable(node, 0)?.text?.toString().orEmpty() }
+    }.getOrDefault("")
 
     /**
      * تفريغ خانة الكتابة. أول حاجة ACTION_SET_TEXT فاضي — خطوة واحدة ومابتغلطش.
@@ -451,35 +561,6 @@ class TomaAccessibilityService : AccessibilityService() {
      * index = -1 يعني الخانة اللي عليها المؤشر.
      */
     fun setText(index: Int, text: String): Boolean = typeInto(index, text)
-
-    private fun writeTo(target: AccessibilityNodeInfo, index: Int, text: String): Boolean {
-        val args = android.os.Bundle().apply {
-            putCharSequence(
-                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                text
-            )
-        }
-        // ٠.١٨.٠ زي ما هو: ACTION_SET_TEXT الأول
-        val set = runCatching {
-            target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        }.getOrDefault(false)
-        TomaLog.line("TYPE", "set-text", "index=$index | ok=$set | chars=${text.length}")
-        if (set) return true
-        // اختياري: كيبورد تومة لو هو مفعّل فعلًا (مفيش انتظار ولا binding)
-        if (com.tamer.toma.input.TomaIme.commit(this, target, text)) {
-            TomaLog.line("TYPE", "ime", "index=$index | chars=${text.length}")
-            return true
-        }
-        // بديل: نركّز الخانة ونلصق من الحافظة
-        return runCatching {
-            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            val cm = getSystemService(android.content.ClipboardManager::class.java)
-            cm?.setPrimaryClip(android.content.ClipData.newPlainText("toma", text))
-            val pasted = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-            TomaLog.line("TYPE", "paste", "index=$index | ok=$pasted")
-            pasted
-        }.getOrDefault(false)
-    }
 
     /** زرار الإرسال/البحث في الكيبورد. بيرجّع false لو مفيش خانة بتقبله. */
     /**
