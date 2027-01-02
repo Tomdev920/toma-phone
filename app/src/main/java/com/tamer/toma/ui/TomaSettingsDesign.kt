@@ -103,6 +103,8 @@ fun TomaSettingsScreen(
     onEnrolVoice: () -> Unit = {},
     silentOut: Boolean = true,
     onSilentToggle: (Boolean) -> Unit = {},
+    flyingCursor: Boolean = true,
+    onCursorToggle: (Boolean) -> Unit = {},
 ) {
     var tab by remember { mutableStateOf(0) } // 0 شخصيتها، 1 صلاحياتها
     var newKey by remember { mutableStateOf("") }
@@ -209,6 +211,22 @@ fun TomaSettingsScreen(
                 )
                 Text(
                     stringResource(R.string.bubble_hint),
+                    color = TomaSettingsTokens.Soft, fontSize = 13.sp,
+                    fontFamily = TomaSettingsTokens.Body
+                )
+            }
+            // القطرة الطائرة: مؤشر بيدوس بدالها ويطير لمكان الدوسة
+            SegmentBlock(stringResource(R.string.sec_cursor)) {
+                TomaSegmented(
+                    options = listOf(stringResource(R.string.bubble_on), stringResource(R.string.bubble_off)),
+                    selected = if (flyingCursor) 0 else 1,
+                    onSelect = { onCursorToggle(it == 0) },
+                    fontFamily = TomaSettingsTokens.Body,
+                    track = TomaSettingsTokens.Bar,
+                    tag = "cursor"
+                )
+                Text(
+                    stringResource(R.string.cursor_hint),
                     color = TomaSettingsTokens.Soft, fontSize = 13.sp,
                     fontFamily = TomaSettingsTokens.Body
                 )

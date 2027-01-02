@@ -32,6 +32,9 @@ class TomaAccessibilityService : AccessibilityService() {
         runCatching {
             if (Prefs.bubbleOn(this)) BubbleController.show(this)
         }.onFailure { TomaLog.line("BUBBLE", "show-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
+        // القطرة الطائرة: نافذة صغيرة على مقاسها، ولو فشلت الدوسة شغالة عادي
+        runCatching { FlyingDropletCursor.attach(this) }
+            .onFailure { TomaLog.line("CURSOR", "attach-failed", (it.message ?: it.javaClass.simpleName).take(120)) }
         TomaLog.line("A11Y", "connected", "")
     }
 
@@ -88,12 +91,14 @@ class TomaAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
+        runCatching { FlyingDropletCursor.detach() }
         BubbleController.hide(this)
         instance = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        runCatching { FlyingDropletCursor.detach() }
         BubbleController.hide(this)
         instance = null
         super.onDestroy()
@@ -107,6 +112,8 @@ class TomaAccessibilityService : AccessibilityService() {
     /** سكرين شوت من الـAccessibility API (أندرويد 11+). بيستنى النتيجة بحد أقصى 1.5 ثانية. */
     fun takeScreenBitmap(): android.graphics.Bitmap? {
         if (android.os.Build.VERSION.SDK_INT < 30) return null
+        // المؤشر ما يظهرش في الصورة: بنستنى الإخفاء قبل التصوير ونرجّعه بعدين
+        runCatching { FlyingDropletCursor.hideForShotBlocking() }
         val latch = java.util.concurrent.CountDownLatch(1)
         var out: android.graphics.Bitmap? = null
         runCatching {
@@ -132,6 +139,7 @@ class TomaAccessibilityService : AccessibilityService() {
             )
         }.onFailure { TomaLog.line("OCR", "screenshot-error", it.message ?: "") }
         latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        runCatching { FlyingDropletCursor.restoreAfterShot() }
         return out
     }
 
@@ -164,6 +172,8 @@ class TomaAccessibilityService : AccessibilityService() {
 
     /** ضغطة ساكنة على إحداثيات — دي اللي بتتحسب long press. */
     fun holdAt(x: Float, y: Float, ms: Long): Boolean {
+        // المؤشر بيطير بالتوازي — الضغطة نفسها مابتستناه
+        runCatching { FlyingDropletCursor.flyTo(x, y) }
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, ms)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -278,6 +288,9 @@ class TomaAccessibilityService : AccessibilityService() {
     }
 
     fun tapAt(x: Float, y: Float): Boolean {
+        // الدوسة بتحصل في نفس اللحظة: flyTo بترمي الشغل على الـmain وترجع،
+        // والحركة لو اتأخرت أو النافذة مش موجودة، الدوسة بتحصل برضه
+        runCatching { FlyingDropletCursor.flyTo(x, y) }
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 60)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()

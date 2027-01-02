@@ -33,6 +33,11 @@ object Prefs {
     // commit مش apply: العلم بيتكتب وقت الكراش، ولازم يكون على القرص قبل موت العملية
     fun setDroplet(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("droplet", on).commit()
 
+    /** القطرة الطائرة: مؤشر بيدوس بدال تومة ويطير لمكان الدوسة. مفتوحة افتراضيًا. */
+    fun flyingCursor(ctx: Context): Boolean = p(ctx).getBoolean("flying_cursor", true)
+    fun setFlyingCursor(ctx: Context, on: Boolean) =
+        p(ctx).edit().putBoolean("flying_cursor", on).commit()
+
     /** وضع Gemini Live — جلسة صوت واحدة. البديل هو الوضع الحالي. */
     fun live(ctx: Context): Boolean = p(ctx).getBoolean("live", false)
     fun setLive(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("live", on).apply()

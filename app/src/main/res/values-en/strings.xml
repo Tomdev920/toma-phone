@@ -38,6 +38,8 @@
     <string name="bubble_on">On</string>
     <string name="bubble_off">Off</string>
     <string name="bubble_hint">One tap and she listens.</string>
+    <string name="sec_cursor">Flying droplet</string>
+    <string name="cursor_hint">The droplet flies to the tap spot first. Indicator only, execution unchanged.</string>
     <string name="sec_language">Language</string>
     <string name="lang_ar">العربية</string>
     <string name="lang_en">English</string>

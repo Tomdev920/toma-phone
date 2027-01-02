@@ -40,6 +40,8 @@
     <string name="bubble_on">شغالة</string>
     <string name="bubble_off">مقفولة</string>
     <string name="bubble_hint">لمسة واحدة ويسمعك.</string>
+    <string name="sec_cursor">القطرة الطائرة</string>
+    <string name="cursor_hint">القطرة بتطير لمكان الدوسة قبل ما تدوس — مؤشر بس، مش بتغيّر التنفيذ.</string>
     <string name="sec_language">اللغة</string>
     <string name="lang_ar">العربية</string>
     <string name="lang_en">English</string>

@@ -466,6 +466,7 @@ private fun SettingsRoute(onBack: () -> Unit) {
     var voicePrintOn by remember { mutableStateOf(com.tamer.toma.voice.VoiceGate.isOn(ctx)) }
     var voiceEnrolled by remember { mutableStateOf(com.tamer.toma.voice.VoiceGate.hasProfile(ctx)) }
     var silentOut by remember { mutableStateOf(Prefs.silent(ctx)) }
+    var flyingCursor by remember { mutableStateOf(Prefs.flyingCursor(ctx)) }
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
@@ -540,6 +541,14 @@ private fun SettingsRoute(onBack: () -> Unit) {
             Prefs.setSilent(ctx, it)
             silentOut = it
             TomaLog.line("UI", "silent-toggle", "on=$it")
+        },
+        flyingCursor = flyingCursor,
+        onCursorToggle = {
+            Prefs.setFlyingCursor(ctx, it)
+            flyingCursor = it
+            // النافذة بتتضاف/بتتشال على طول — من غير ما الخدمة تتفصل
+            com.tamer.toma.access.FlyingDropletCursor.sync(ctx)
+            TomaLog.line("CURSOR", "toggle", "on=$it")
         },
         onEnrolVoice = {
             scope.launch {
