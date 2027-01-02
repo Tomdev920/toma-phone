@@ -366,6 +366,15 @@ object LiveSession {
         "i searched", "i opened", "i tapped", "i sent", "i closed", "i tried"
     )
 
+    private val OPEN_REQUEST_WORDS = listOf("افتح", "افتحي", "شغل", "شغلي", "open")
+
+    /** آخر طلب كان «افتح تطبيق»؟ */
+    private fun lastRequestWasOpen(): Boolean {
+        val r = lastUserRequest.trim().lowercase()
+        if (r.isEmpty()) return false
+        return OPEN_REQUEST_WORDS.any { r.contains(it) }
+    }
+
     private fun looksLikeClaim(t: String): Boolean {
         val low = t.lowercase()
         return CLAIM_WORDS.any { low.contains(it) }
@@ -397,6 +406,11 @@ object LiveSession {
         // ادّعاء فعل من غير أداة: بيترمي ومابيتقالش
         if (toolCallsThisTurn == 0 && looksLikeClaim(t)) {
             TomaLog.line("CLAIM", "rejected", "toolCalls=0 | ${t.take(60)}")
+            return
+        }
+        // طلب فتح تطبيق من غير أي أداة: الرد بيترمي، والطلب لازم يعدّي على open_app
+        if (toolCallsThisTurn == 0 && lastRequestWasOpen()) {
+            TomaLog.line("CLAIM", "rejected-open", "toolCalls=0 | ${lastUserRequest.take(40)} | ${t.take(40)}")
             return
         }
         com.tamer.toma.voice.VoiceRunner.setSayText(t.take(400))
@@ -2194,7 +2208,9 @@ object LiveSession {
         الدوس بالرقم من جدول العناصر بس، مش بالإحداثيات. أي دوس بإحداثيات هيتترفض.
         tap <رقم العنصر> <اسمه> | long_press <رقم العنصر> <اسمه> | type <رقم أو -> <نص> | enter | scroll <up|down>
         swipe <x1> <y1> <x2> <y2> | drag <x1> <y1> <x2> <y2> | back | home | recents
-        open_app <باكدج> | open_link <لينك> | alarm <ساعة> <دقيقة> <اسم> | timer <ثواني> <اسم>
+        open_app <اسم التطبيق أو الباكدج> | open_link <لينك> | alarm <ساعة> <دقيقة> <اسم> | timer <ثواني> <اسم>
+        أي طلب فيه «افتح/شغّل» + اسم تطبيق لازم يتنفّذ بـopen_app بالاسم زي ما هو مكتوب (مثال: open_app ديوني).
+        ممنوع تردّي «مش لاقياه» من غير ما تنادي open_app الأول — الاسم هو اللي بيتحوّل لباكدج عندنا.
         back (رجوع) | home (الشاشة الرئيسية) | recents (التطبيقات الأخيرة) | close_app <باكدج> (خروج من التطبيق)
         reminder <نص> | call <رقم أو اسم> | sms <رقم> <نص> | toggle <wifi|bluetooth|brightness|torch>
         notify <عنوان> | <نص> | media <play|pause|next|prev> | done | fail <السبب>
