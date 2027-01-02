@@ -113,6 +113,8 @@ object TomaNames {
     fun instant(spoken: String, people: List<Person>): Match {
         val q = normalize(spoken)
         if (q.isBlank()) return Match.None
+        // «2» أو حرف واحد عمره ما يختار جهة اتصال
+        if (q.count { it.isLetter() } < 2 && kinGroup(spoken) == null) return Match.None
         val exact = people.filter { normalize(it.name) == q }
         if (exact.isNotEmpty()) return one(exact, "exact", spoken)
         val kin = people.filter { sameKin(it.name, spoken) }
@@ -129,13 +131,17 @@ object TomaNames {
 
         val sk = skeleton(spoken)
         if (sk.length >= 2) {
-            val bySkeleton = people.filter { skeleton(it.name) == sk }
+            val bySkeleton = people.filter {
+                normalize(it.name).count { c -> c.isLetter() } >= 2 && skeleton(it.name) == sk
+            }
             if (bySkeleton.isNotEmpty()) return one(bySkeleton, "skeleton", spoken)
         }
         if (q.length >= 3) {
             val byContains = people.filter {
                 val n = normalize(it.name)
-                n.isNotEmpty() && (n.contains(q) || q.contains(n))
+                // اسم من رقم/إيموجي بس (زي «❤️2») مايتوصلش بالكلام
+                val letters = n.count { c -> c.isLetter() }
+                letters >= 2 && n.length >= 3 && (n.contains(q) || q.contains(n))
             }
             if (byContains.isNotEmpty()) return one(byContains, "contains", spoken)
         }
