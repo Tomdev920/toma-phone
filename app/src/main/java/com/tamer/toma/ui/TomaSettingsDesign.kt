@@ -104,7 +104,7 @@ fun TomaSettingsScreen(
         // المفتاح
         SectionLabel("المفتاح")
         Field(newKey, "مفتاح جديد (لو عايز تغيّره)") { newKey = it; onKeyEdit(it) }
-        PillButton("تغيير المفتاح", true) { onChangeKey(newKey) }
+        PillButton("تغيير المفتاح", true, { onChangeKey(newKey) })
         if (keySaved) Text("مفتاح محفوظ ✓ (مشفّر على الجهاز)",
             color = TomaSettingsTokens.Good, fontSize = 14.sp,
             fontFamily = TomaSettingsTokens.Body)
@@ -135,7 +135,7 @@ fun TomaSettingsScreen(
             }
         }
         Field(command, "مثال: افتح يوتيوب واعمل سكرول تحت") { command = it }
-        PillButton("نفّذ", true) { if (onRunCommand(command)) command = "" }
+        PillButton("نفّذ", true, { if (onRunCommand(command)) command = "" })
         // آخر الأوامر
         SectionLabel("آخر الأوامر")
         if (commands.isEmpty()) {
