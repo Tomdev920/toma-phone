@@ -648,7 +648,7 @@ object LiveSession {
                         // بنجرب اسم الفريم القديم مرة واحدة — مش تخمين، ده قياس.
                         if (!fieldSwitched && audioField && sentChunks == 60L && serverContentSeen == 0L) {
                             fieldSwitched = true
-                            audioField = true
+                            audioField = false
                             TomaLog.line(
                                 "LIVE", "field-switch",
                                 "٦٠ فريم من غير أي serverContent — بجرب mediaChunks | len=${frame.toString().length}"
@@ -1247,7 +1247,7 @@ object LiveSession {
                     LiveSession.appCtx?.let { LiveSession.reopen(it) }
                 }
                 if (audioField && (msg.contains("mediaChunks", true) || msg.contains("realtimeInput", true))) {
-                    audioField = true
+                    audioField = false
                     TomaLog.line("LIVE", "field-switch", "السيرفر رفض audio — برجع لـmediaChunks")
                 }
             }
