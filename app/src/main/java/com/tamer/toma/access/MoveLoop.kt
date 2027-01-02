@@ -10,6 +10,7 @@ import com.tamer.toma.data.AppIndex
 import com.tamer.toma.data.TomaLog
 import com.tamer.toma.voice.VoiceRunner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -19,6 +20,12 @@ import kotlinx.coroutines.withContext
  * وبيبقى الفالبك أب لما الحركة مش من القاموس أو التحقق يفشل.
  *
  * مفيش إحداثيات هنا خالص: الدوس باسم العنصر من جدول الشاشة، زي الطريق القديم.
+ *
+ * التكلفة: قراءة الشاشة هي الغالية، مش الانتظار. عشان كده:
+ *  - «بعد» الحركة بيتخزّن ويبقى «قبل» اللي بعدها (نص قراءات الأوامر المتعددة).
+ *  - الحركات اللي متوقعها باكدج/نافذة/كيبورد بتتحقق من غير قراءة عناصر خالص.
+ *  - أول فحص للحركات الرخيصة عند 120ms؛ النص والشاشة بيفضلوا يستنوا لحد السقف.
+ *  - الحركة اللي تفشل مرتين بتتعلّم وتروح للطريق القديم من غير ما تدفع تاني.
  */
 object MoveLoop {
 
@@ -42,6 +49,10 @@ object MoveLoop {
     /** حركة من غير تغيير في الشاشة، ثلاث مرات ورا بعض = وقف. */
     private const val MAX_STUCK = 3
 
+    /** فشلين تحقق لنفس الحركة = تتعلّم وتروح للطريق القديم. */
+    private const val MAX_FAILS = 2
+
+    private const val QUICK_CHECK_MS = 120L
     private const val SETTLE_FIRST_MS = 300L
     private const val SETTLE_QUIET_MS = 100L
     private const val SETTLE_MAX_MS = 900L
@@ -51,10 +62,27 @@ object MoveLoop {
     @Volatile private var stuck = 0
     @Volatile private var stopped = false
 
+    /** حالة الشاشة بعد آخر حركة — بتستخدم كـ«قبل» للحركة اللي بعدها. */
+    private data class Snap(
+        val pkg: String,
+        val serial: Long,
+        val sig: String,
+        val elements: List<UiElement>
+    )
+
+    @Volatile private var cached: Snap? = null
+
+    /** الحركات اللي فشل تحققها مرتين: الشاشة اللي فشلت عليها. */
+    private val demoted = HashMap<String, Pair<String, Long>>()
+    private val fails = HashMap<String, Int>()
+
     /** نوبة جديدة من المستخدم — بنسمح للطريق المسمّى تاني. */
     fun reset() {
         stuck = 0
         stopped = false
+        cached = null
+        synchronized(demoted) { demoted.clear() }
+        synchronized(fails) { fails.clear() }
     }
 
     fun isStopped(): Boolean = stopped
@@ -103,70 +131,180 @@ object MoveLoop {
                 false
             )
 
-        val before = s.dumpScreen()
-        val beforePkg = s.currentPackage()
-        val beforeSerial = s.windowSerial
-        val beforeSig = signature(beforePkg, before)
+        // حركة اتعلّمت: على نفس الشاشة اللي فشلت عليها بنروح للطريق القديم على طول
+        val mark = synchronized(demoted) { demoted[verb] }
+        if (mark != null) {
+            if (mark.first == s.currentPackage() && mark.second == s.windowSerial) {
+                TomaLog.line("MOVE", "demoted", "$verb | نفس الشاشة اللي فشلت عليها — من غير محاولة")
+                return@withContext Result(
+                    false,
+                    "«$verb» مش ناجحة على الشاشة دي — كمّل بالطريق القديم (run).",
+                    true
+                )
+            }
+            synchronized(demoted) { demoted.remove(verb) }
+            synchronized(fails) { fails.remove(verb) }
+        }
+
+        var dumps = 0
         val startedAt = SystemClock.uptimeMillis()
 
+        // «قبل»: من الكاش لو الشاشة ما اتغيّرتش من آخر حركة
+        val snap = cached
+        val before = if (snap != null && snap.pkg == s.currentPackage() && snap.serial == s.windowSerial) {
+            // العناصر اللي هندوس عليها لازم تكون هي نفسها اللي الخدمة شايفاها
+            s.setElements(snap.elements)
+            snap
+        } else {
+            val els = s.dumpScreen()
+            dumps += 1
+            s.setElements(els)
+            Snap(s.currentPackage(), s.windowSerial, signature(s.currentPackage(), els), els)
+        }
+
         VoiceRunner.setStep(verb)
-        val err = act(ctx, s, verb, arg, before)
+        val err = act(ctx, s, verb, arg, before.elements)
         if (err != null) {
             VoiceRunner.setStep("")
             TomaLog.line("MOVE", "fail", "${show(verb, arg).take(40)} | $err")
             return@withContext Result(false, "$verb: $err", false)
         }
+
+        // ١) فحص سريع للحركات اللي متوقعها باكدج/نافذة/كيبورد — من غير قراءة عناصر
+        delay(QUICK_CHECK_MS)
+        val quick = cheapCheck(ctx, s, verb, arg, before, s.currentPackage(), s.windowSerial)
+        if (quick != null) {
+            VoiceRunner.setStep("")
+            val took = SystemClock.uptimeMillis() - startedAt
+            if (!quick.ok) {
+                failVerify(verb, s.currentPackage(), s.windowSerial, show(verb, arg), quick.expected, quick.saw)
+                return@withContext Result(false, verifyFailText(verb, arg, quick), true)
+            }
+            cached = null // الشاشة اتغيّرت بس مش معانا عناصرها — اللي بعدها يقرا مرة واحدة
+            stuck = 0
+            TomaLog.line(
+                "MOVE", "ok",
+                "${show(verb, arg).take(40)} | ${took}ms | changed=true | dumps=$dumps | cheap"
+            )
+            return@withContext Result(true, "$verb: ok (الشاشة اتغيرت) | ${quick.saw.take(60)}", false)
+        }
+
+        // ٢) المسار الكامل: استنى الشاشة تهدى واقرا العناصر
         s.awaitAfterAction(startedAt, SETTLE_FIRST_MS, SETTLE_QUIET_MS, SETTLE_MAX_MS)
-        val after = s.dumpScreen()
+        val afterEls = s.dumpScreen()
+        dumps += 1
+        s.setElements(afterEls)
         val afterPkg = s.currentPackage()
         val afterSerial = s.windowSerial
-        val afterSig = signature(afterPkg, after)
-        val changed = afterPkg != beforePkg || afterSerial != beforeSerial || afterSig != beforeSig
+        val afterSig = signature(afterPkg, afterEls)
+        val changed = afterPkg != before.pkg || afterSerial != before.serial || afterSig != before.sig
 
-        val check = verify(ctx, s, verb, arg, before, after, beforePkg, afterPkg, changed)
+        val check = verify(ctx, s, verb, arg, before, afterEls, before.pkg, afterPkg, changed)
         val took = SystemClock.uptimeMillis() - startedAt
         VoiceRunner.setStep("")
 
         if (!check.ok) {
-            stopped = true
-            TomaLog.line(
-                "MOVE", "verify-fail",
-                "${show(verb, arg).take(40)} | expected=${check.expected.take(40)} | saw=${check.saw.take(60)}"
-            )
-            return@withContext Result(
-                false,
-                "فشل التحقق بعد «${show(verb, arg).take(30)}»: المتوقع ${check.expected} — اللي شفته ${check.saw}. " +
-                    "وقفت ومش هجرب تخمين تاني؛ كمّل بالطريق القديم.",
-                true
-            )
+            failVerify(verb, afterPkg, afterSerial, show(verb, arg), check.expected, check.saw)
+            return@withContext Result(false, verifyFailText(verb, arg, check), true)
         }
 
+        // «بعد» ده يبقى «قبل» الحركة اللي بعدها
+        cached = Snap(afterPkg, afterSerial, afterSig, afterEls)
         if (changed) {
             stuck = 0
+            synchronized(fails) { fails.remove(verb) }
         } else {
-            stuck += 1
-            if (stuck >= MAX_STUCK) {
-                stopped = true
-                TomaLog.line("MOVE", "stuck", "$MAX_STUCK حركات من غير تغيير | ${show(verb, arg).take(30)}")
-                return@withContext Result(
-                    false,
-                    "$MAX_STUCK حركات ورا بعض والشاشة ما اتغيّرتش. وقفت.",
-                    true
-                )
+            countStuck(verb, arg)
+            if (stopped) {
+                return@withContext Result(false, "$MAX_STUCK حركات ورا بعض والشاشة ما اتغيّرتش. وقفت.", true)
             }
         }
-        TomaLog.line("MOVE", "ok", "${show(verb, arg).take(40)} | ${took}ms | changed=$changed")
+        TomaLog.line(
+            "MOVE", "ok",
+            "${show(verb, arg).take(40)} | ${took}ms | changed=$changed | dumps=$dumps"
+        )
         Result(true, "$verb: ok (${if (changed) "الشاشة اتغيرت" else "الشاشة زي ما هي"}) | ${check.saw.take(60)}", false)
     }
 
+    private fun countStuck(verb: String, arg: String) {
+        stuck += 1
+        if (stuck >= MAX_STUCK) {
+            stopped = true
+            TomaLog.line("MOVE", "stuck", "$MAX_STUCK حركات من غير تغيير | ${show(verb, arg).take(30)}")
+        }
+    }
+
+    private fun verifyFailText(verb: String, arg: String, check: Check): String =
+        "فشل التحقق بعد «${show(verb, arg).take(30)}»: المتوقع ${check.expected} — اللي شفته ${check.saw}. " +
+            "وقفت ومش هجرب تخمين تاني؛ كمّل بالطريق القديم."
+
+    /** تسجيل فشل تحقق، وبعد مرتين الحركة بتتعلّم على الشاشة دي. */
+    private fun failVerify(
+        verb: String,
+        pkg: String,
+        serial: Long,
+        move: String,
+        expected: String,
+        saw: String
+    ) {
+        stopped = true
+        cached = null
+        TomaLog.line("MOVE", "verify-fail", "$move | expected=${expected.take(40)} | saw=${saw.take(60)}")
+        val n = synchronized(fails) {
+            val v = (fails[verb] ?: 0) + 1
+            fails[verb] = v
+            v
+        }
+        if (n >= MAX_FAILS) {
+            synchronized(demoted) { demoted[verb] = pkg to serial }
+            TomaLog.line("MOVE", "demoted", "$verb | فشلت $n مرات — بتروح للطريق القديم على الشاشة دي")
+        }
+    }
+
     private data class Check(val ok: Boolean, val expected: String, val saw: String)
+
+    /**
+     * فحص من غير قراءة عناصر. بيرجّع null لما القرار مش قاطع — وبعدها بنكمل
+     * للمسار الكامل (قراءة الشاشة) عشان مفيش «فشل» بيتقرر على دليل ناقص.
+     */
+    private fun cheapCheck(
+        ctx: Context,
+        s: TomaAccessibilityService,
+        verb: String,
+        arg: String,
+        before: Snap,
+        pkgAfter: String,
+        serialAfter: Long
+    ): Check? {
+        val movedWindow = pkgAfter != before.pkg || serialAfter != before.serial
+        return when (verb) {
+            "open_app" -> {
+                val want = resolvePackage(ctx, arg) ?: return null
+                if (pkgAfter == want) Check(true, "الشاشة على $want", pkgAfter) else null
+            }
+            "open_settings" -> {
+                if (arg.isNotBlank()) return null // القسم محتاج قراءة عناصر
+                if (pkgAfter == SETTINGS_PKG) Check(true, "إعدادات أندرويد", pkgAfter) else null
+            }
+            "home" -> {
+                val launcher = launcherPackage(ctx) ?: return null
+                if (pkgAfter == launcher) Check(true, "الشاشة الرئيسية ($launcher)", pkgAfter) else null
+            }
+            "back" -> if (movedWindow) Check(true, "نرجع لشاشة قبلها", pkgAfter) else null
+            "close_keyboard" -> {
+                val ime = s.isImeVisible()
+                if (ime) Check(false, "الكيبورد مقفول", "ime=true") else Check(true, "الكيبورد مقفول", "ime=false")
+            }
+            else -> null
+        }
+    }
 
     private fun verify(
         ctx: Context,
         s: TomaAccessibilityService,
         verb: String,
         arg: String,
-        before: List<UiElement>,
+        before: Snap,
         after: List<UiElement>,
         beforePkg: String,
         afterPkg: String,
@@ -176,8 +314,7 @@ object MoveLoop {
         return when (verb) {
             "open_app" -> {
                 val want = resolvePackage(ctx, arg)
-                val ok = want != null && afterPkg == want
-                Check(ok, "الشاشة على $want", "$afterPkg")
+                Check(want != null && afterPkg == want, "الشاشة على $want", afterPkg)
             }
             "open_contact" -> {
                 val seen = after.any { norm(labelOf(it)).contains(norm(arg)) && norm(arg).isNotBlank() }

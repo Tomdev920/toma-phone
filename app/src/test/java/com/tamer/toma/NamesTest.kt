@@ -55,7 +55,8 @@ class NamesTest {
 
     @Test
     fun ambiguousTwoContactsIsNeverGuessed() {
-        val people = listOf(p("ماما", "0155"), p("Mama", "0166"))
+        // الاتنين بنفس الطبقة (تطابق تام بعد التطبيع) وبرقمين مختلفين
+        val people = listOf(p("ماما", "0155"), p("مَامَا", "0166"))
         val m = TomaNames.instant("ماما", people)
         assertTrue("expected ambiguity, got $m", m is TomaNames.Match.Many)
         assertEquals(2, (m as TomaNames.Match.Many).names.size)
