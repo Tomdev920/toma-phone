@@ -135,6 +135,8 @@ object LiveSession {
     @Volatile private var speechEndedAt = 0L
     @Volatile var useRealtimeConfig = true
     @Volatile var resumeAt = 0L
+    /** اتسجّل مقبض resume في الـsetup اللي اتبعت؟ بنفرّق بيه بين رفض الاستكمال ورفض الإعداد. */
+    @Volatile private var handleSent = false
     @Volatile private var freshTried = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var switchedToMic = false
     @Volatile private var toolBusy = false
@@ -1139,6 +1141,7 @@ object LiveSession {
                     .put(
                         "sessionResumption",
                         JSONObject().apply {
+                            LiveSession.handleSent = false
                             val age = System.currentTimeMillis() - LiveSession.resumeAt
                             if (LiveSession.resumeHandle.isNotBlank()) {
                                 if (age > 5 * 60_000L) {
@@ -1149,6 +1152,7 @@ object LiveSession {
                                     LiveSession.resumeHandle = ""
                                 } else {
                                     put("handle", LiveSession.resumeHandle)
+                                    LiveSession.handleSent = true
                                 }
                             }
                         }
@@ -1527,6 +1531,21 @@ object LiveSession {
             if (id != LiveSession.sockId) return
             TomaLog.line("LIVE", "closed", "$code | $reason")
             if (!LiveSession.active.get()) return
+            // 1007/1008 على جلسة بعتت مقبض resume = السيرفر رفض الاستكمال.
+            // بنمسح المقبض ونفتح جلسة جديدة واحدة بالإعداد الكامل — مش دوران موديلات.
+            val resumeRefused = LiveSession.handleSent && (code == 1007 || code == 1008) &&
+                (
+                    reason.contains("not found", true) || reason.contains("expired", true) ||
+                        reason.contains("session", true)
+                    )
+            if (resumeRefused) {
+                LiveSession.resumeHandle = ""
+                LiveSession.handleSent = false
+                LiveSession.useRealtimeConfig = true
+                TomaLog.line("LIVE", "resume-rejected", "$code | fresh")
+                LiveSession.reconnectNow("resume مرفوض $code")
+                return
+            }
             val rejected = code == 1007 || code == 1008 ||
                 reason.contains("not found", true) || reason.contains("unsupported", true) ||
                 reason.contains("model", true)
