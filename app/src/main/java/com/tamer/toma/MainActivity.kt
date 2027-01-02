@@ -167,6 +167,10 @@ class MainActivity : ComponentActivity() {
                     if (!com.tamer.toma.ui.OnboardingFlow.done.value) {
                         // شاشة البداية قدام: مفيش فقاعة عايمة فوقها
                         com.tamer.toma.access.BubbleController.setVisible(it, false)
+                    } else if (com.tamer.toma.voice.VoiceRunner.state.value.let { s -> s.busy || s.phase == "act" }) {
+                        // وقت التنفيذ الفقاعة بتظهر فوق التطبيق نفسه كمان — عشان يشوف «بنفذ» والرد
+                        com.tamer.toma.access.BubbleController.setVisible(it, true)
+                        com.tamer.toma.access.BubbleController.setHero(it, true)
                     } else if (settingsVisible.value) {
                         // الإعدادات قدام: مفيش فقاعة بطل فوق الصفحة
                         com.tamer.toma.access.BubbleController.setVisible(it, false)

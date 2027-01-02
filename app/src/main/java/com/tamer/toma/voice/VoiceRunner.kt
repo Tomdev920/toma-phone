@@ -91,6 +91,11 @@ object VoiceRunner {
         TomaLog.line("CMD", "cancel", reason.take(60))
     }
 
+    /** التنفيذ الحقيقي: الحالة لازم تقول «مشغول» مش بس المرحلة. */
+    fun setBusy(b: Boolean) {
+        state.value = state.value.copy(busy = b)
+    }
+
     fun setPhase(p: String) {
         state.value = state.value.copy(phase = p)
     }

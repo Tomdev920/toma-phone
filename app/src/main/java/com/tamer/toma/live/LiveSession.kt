@@ -521,6 +521,7 @@ object LiveSession {
 
     fun stop(reason: String) {
         if (!active.getAndSet(false)) return
+        com.tamer.toma.voice.VoiceRunner.setBusy(false)
         prewarmAt = 0L
         prewarmHold = false
         // أمر مستني تأكيد ما يعيشش بعد الجلسة: أول «أيوه» في جلسة جديدة تنفّذه وهو مش قاصده
@@ -1994,6 +1995,7 @@ object LiveSession {
         execScope.launch {
             val startAt = SystemClock.elapsedRealtime()
             toolBusy = true
+            VoiceRunner.setBusy(true)
             VoiceRunner.setPhase("act")
             val result = runCatching {
                 AgentLoop.runLines(
@@ -2003,6 +2005,7 @@ object LiveSession {
                 )
             }.getOrElse { "فشل: ${it.javaClass.simpleName}" }
             toolBusy = false
+            VoiceRunner.setBusy(false)
             sendTextNext = true
             forceFrame = true
             val doneAt = SystemClock.elapsedRealtime()
