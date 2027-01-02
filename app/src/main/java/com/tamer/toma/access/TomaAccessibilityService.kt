@@ -501,6 +501,17 @@ class TomaAccessibilityService : AccessibilityService() {
             TomaLog.line("ACT", "send-button", "index=${hit.index} | ${hit.label.take(20)}")
             return true
         }
+        // زرار الإرسال في Honista ملوش نص: بناخده بموضعه الوظيفي —
+        // أقصى يمين قابل للدوس في آخر الشاشة (صف الكتابة)
+        val dm = resources.displayMetrics
+        val bottom = els.filter { e ->
+            e.clickable && e.bounds.centerY() > dm.heightPixels * 0.7f &&
+                e.bounds.width() < dm.widthPixels * 0.4f
+        }.maxByOrNull { it.bounds.centerX() }
+        if (bottom != null && tapAt(bottom.bounds.centerX().toFloat(), bottom.bounds.centerY().toFloat())) {
+            TomaLog.line("ACT", "send-button", "pos-right | index=${bottom.index} | ${bottom.cls.substringAfterLast('.')}")
+            return true
+        }
         TomaLog.line("ACT", "send-button", "مفيش زرار — Enter")
         return imeEnter()
     }
