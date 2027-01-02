@@ -33,6 +33,25 @@ object AgentLoop {
     private const val QUIET_MS = 250L
     private const val QUIET_MAX_MS = 2000L
 
+    private fun normLabel(s: String): String =
+        s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+    /** «4 في 1» أو «4 in 1» أو «4-in-1» من طلبه — لازم يبان في عنوان اللي بندوس عليه. */
+    private fun requiredPhrase(request: String): String? {
+        val m = Regex("(\\d+)\\s*(?:في|in|-)\\s*(\\d+)").find(request.lowercase()) ?: return null
+        return "${m.groupValues[1]} ${m.groupValues[2]}"
+    }
+
+    private fun matchesPhrase(label: String, need: String): Boolean {
+        val parts = need.split(' ')
+        val a = parts.getOrNull(0) ?: return true
+        val b = parts.getOrNull(1) ?: return true
+        val l = label.lowercase()
+        val compact = l.replace(Regex("[\\s\\-_]+"), "")
+        if (compact.contains("${a}في${b}") || compact.contains("${a}in${b}")) return true
+        return Regex("$a\\s*(في|in|-)\\s*$b").containsMatchIn(l)
+    }
+
     private fun signature(pkg: String, elements: List<UiElement>): String {
         val sb = StringBuilder(pkg)
         for (e in elements.take(40)) {
@@ -71,6 +90,8 @@ object AgentLoop {
         val apps = AppIndex.cached(appCtx).ifEmpty { AppIndex.all(ctx.packageManager) }
         AppIndex.refreshAsync(appCtx)
         var appsMode = "first"
+        // نفس الحركة على نفس العنصر مرتين في الأمر الواحد = ممنوع
+        val seenActions = HashSet<String>()
         var steps = 0
         var previousScreen = ""
         var diffLine = ""
@@ -251,6 +272,27 @@ object AgentLoop {
                 }
                 out.append("توقفت: «${raw.take(40)}» مش مطابق للشاشة\n")
                 break
+            }
+            // حاجز التكرار والمطابقة: نفس الدوسة مرتين في الأمر = وقف،
+            // والمنتج اللي بندوس عليه لازم يطابق اللي هو طلبه (زي «4 في 1»)
+            if (cmd.kind == "tap" || cmd.kind == "long_press") {
+                val actKey = cmd.kind + "|" + normLabel(cmd.label)
+                if (!seenActions.add(actKey)) {
+                    TomaLog.line("GUARD", "repeat", "${cmd.label.take(40)}")
+                    out.append("توقفت: «${cmd.label.take(30)}» اتكررت في نفس الأمر — مش هعملها مرتين.\n")
+                    break
+                }
+                val need = requiredPhrase(request)
+                if (need != null && cmd.label.length >= 15 && !matchesPhrase(cmd.label, need)) {
+                    val visible = elements.filter { it.text.length > 3 }.take(6)
+                        .joinToString("، ") { it.text.take(30) }
+                    TomaLog.line("GUARD", "mismatch", "need=$need | tapped=${cmd.label.take(40)}")
+                    out.append(
+                        "توقفت: «${cmd.label.take(40)}» مش فيه «$need» اللي إنت طلبته. " +
+                            "اللي على الشاشة: $visible\n"
+                    )
+                    break
+                }
             }
             val startPkg = currentPkg
             val startSerial = currentSerial

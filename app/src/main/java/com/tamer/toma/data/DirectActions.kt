@@ -625,6 +625,7 @@ object DirectActions {
         TomaLog.line("NEXTV", "url-resolve", "url=$url | handler=${handler?.activityInfo?.packageName ?: "none"}")
         if (handler == null) return Res(false, "مفيش تطبيق على الجهاز يفتح الرابط ده")
         val before = foregroundPkg()
+        val serialBefore = com.tamer.toma.access.TomaAccessibilityService.instance?.windowSerial ?: 0L
         val fired = open(ctx, intent)
         TomaLog.line("NEXTV", "url-fired", "url=$url | fired=$fired | before=$before")
         if (!fired) return Res(false, "مقدرتش أفتح الرابط — أندرويد رفض الطلب")
@@ -637,9 +638,16 @@ object DirectActions {
                 return Res(true, "فتحت الرابط في ${now.substringAfterLast('.')}")
             }
         }
+        // نفس التطبيق ممكن يفتح نافذة جديدة (زي تطبيق أمازون وهو قدام):
+        // بنشوف النافذة نفسها اتغيّرت ولا الشاشة زي ما هي بالحرف
+        val serialAfter = com.tamer.toma.access.TomaAccessibilityService.instance?.windowSerial ?: 0L
+        if (serialAfter != serialBefore) {
+            TomaLog.line("NEXTV", "url", "url=$url | same-pkg | new-window")
+            return Res(true, "فتحت الرابط جوه ${foregroundPkg().substringAfterLast('.')}")
+        }
         TomaLog.line("NEXTV", "url", "url=$url | after=${foregroundPkg()} | unchanged")
-        // الإنتنت اتبعت وفيه تطبيق بياخده — «الشاشة ما اتغيرتش» مش دليل إنه فشل
-        return Res(true, "فتحت الرابط — ومش شايف تغيير في الشاشة، لو مفتحش قولي")
+        // الشاشة ما اتغيرتش خالص: ده فشل تنقّل، ولازم يوقف السلسلة مش يكمّل عليها
+        return Res(false, "الرابط ما فتحش — الشاشة زي ما هي، فوقفت")
     }
 
     private fun media(ctx: Context, p: Planner.Plan): Res {
