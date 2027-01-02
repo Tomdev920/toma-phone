@@ -70,10 +70,11 @@ object TapLearn {
 
     /** الصف: العنصر القابل للدوس اللي بيحتوي نص الاسم (مش الصورة). */
     private fun rowFor(elements: List<UiElement>, name: UiElement): UiElement? =
-        elements.firstOrNull { e ->
-            e.clickable && e.index != name.index && !isImage(e) &&
-                e.bounds.contains(name.bounds)
-        }
+        elements.filter { e ->
+            e.clickable && e.index != name.index &&
+                (e.bounds.contains(name.bounds) ||
+                    e.bounds.contains(name.bounds.centerX(), name.bounds.centerY()))
+        }.minByOrNull { it.bounds.width().toLong() * it.bounds.height() }
 
     private fun imageAt(elements: List<UiElement>, index: Int, label: String): UiElement? {
         val el = elements.getOrNull(index) ?: return null
@@ -98,8 +99,11 @@ object TapLearn {
                 "row" -> { row?.let { add(Pick(it.index, "row", labelOf(it))) }; name?.let { add(Pick(it.index, "name", labelOf(it))) } }
                 "image" -> image?.let { add(Pick(it.index, "image", labelOf(it))) }
             }
-            name?.let { add(Pick(it.index, "name", labelOf(it))) }
+            // الاسم بيتدوس لو هو نفسه قابل للدوس، وإلا الصف اللي حواليه
+            if (name != null && name.clickable) add(Pick(name.index, "name", labelOf(name)))
             row?.let { add(Pick(it.index, "row", labelOf(it))) }
+            // الاسم مش قابل للدوس ومفيش صف: مفيش دوسة، مش دوسة على حاجة تانية
+            if (name != null && !name.clickable && row == null) return null
             // الاسم هو الحقيقة: الرقم اللي الموديل بعته مجرد تلميح.
             // لو الاسم على الشاشة، ممنوع ندوس على رقمه القديم أو على صورة عشوائية
             if (label.isBlank()) {
