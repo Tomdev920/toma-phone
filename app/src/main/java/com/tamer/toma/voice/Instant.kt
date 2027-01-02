@@ -326,8 +326,13 @@ object Instant {
         // افتح / ارجع لـ <اسم> — مع منع خطف الأوامر المركبة قبل ما الجملة تكمل
         if (COMPOUND_MARKERS.any { t.contains(it) }) return null
         val openWord = OPEN_VERBS.firstOrNull { t == norm(it) || t.startsWith(norm(it) + " ") } ?: return null
-        val target = t.removePrefix(norm(openWord)).removePrefix("ال").trim()
-        val rawTarget = t.removePrefix(norm(openWord)).trim()
+        // «افتح لي أمازون» / «افتحلي أمازون»: كلمات الحشو بعد الفعل لازم تتشال
+        var rest = t.removePrefix(norm(openWord)).trim()
+        for (filler in listOf("لي ", "لي", "لو ", "من ", "على ", "علي ", "في ")) {
+            if (rest.startsWith(filler)) rest = rest.removePrefix(filler).trim()
+        }
+        val target = rest.removePrefix("ال").trim()
+        val rawTarget = rest
         if (rawTarget.isEmpty()) return null
 
         // تطبيقات النظام بـIntent مباشر
