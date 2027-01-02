@@ -196,10 +196,6 @@ private fun TomaRoot() {
     var bubbleCenter by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     // وضع التحكم: نفس الإعداد المخزّن (Prefs.continuous) — مفيش حالة جديدة مخترعة
-    // تصميم بس (مش بيتخزن ومش بيغيّر حاجة): اللغة والصوت ويرد على النداء
-    var language by remember { mutableStateOf(0) }
-    var voiceTone by remember { mutableStateOf(0) }
-    var wakeAnswer by remember { mutableStateOf(0) }
     var fullControl by remember { mutableStateOf(Prefs.continuous(ctx)) }
 
     // الحالة بتتقرا من حالة الجلسة الحالية نفسها
@@ -282,6 +278,11 @@ private fun SettingsRoute(onBack: () -> Unit) {
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
+
+    // تصميم بس (مش بيتخزن ومش بيغيّر حاجة): اللغة والصوت ويرد على النداء
+    var language by remember { mutableStateOf(0) }
+    var voiceTone by remember { mutableStateOf(0) }
+    var wakeAnswer by remember { mutableStateOf(0) }
 
     val a11yOn = remember(tick) { TomaAccessibilityService.isConnected() }
     val vstate = VoiceRunner.state.value
