@@ -39,9 +39,10 @@ class VoicePrintTest {
 
     @Test
     fun differentPitchScoresLower() {
-        val a = profileOf(120.0)
-        val b = profileOf(300.0)
-        assertTrue(VoicePrint.similarity(a, b) < 0.9f)
+        val same = VoicePrint.similarity(profileOf(180.0), profileOf(180.0))
+        val diff = VoicePrint.similarity(profileOf(120.0), profileOf(300.0))
+        assertTrue("diff=$diff same=$same", diff < same)
+        assertTrue("diff=$diff", diff < 0.95f)
     }
 
     @Test

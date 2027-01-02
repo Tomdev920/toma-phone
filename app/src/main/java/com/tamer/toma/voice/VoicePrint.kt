@@ -119,6 +119,8 @@ object VoicePrint {
             for (b in 0..3) means[3 + b] += f.bands[b]
         }
         for (i in means.indices) means[i] /= frames.size
+        // f0 بيتراوح ٧٠–٣٥٠ هرتز؛ بنقسمه على ٥٠٠ عشان يبقى في نفس مقياس باقي الأرقام
+        means[2] /= 500f
         val stds = FloatArray(7)
         for (f in frames) {
             stds[0] += (f.energy - means[0]) * (f.energy - means[0])
@@ -127,6 +129,7 @@ object VoicePrint {
             for (b in 0..3) stds[3 + b] += (f.bands[b] - means[3 + b]) * (f.bands[b] - means[3 + b])
         }
         for (i in stds.indices) stds[i] = sqrt(stds[i] / frames.size)
+        stds[2] /= 500f
         return Profile(means + stds)
     }
 
