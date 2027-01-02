@@ -97,6 +97,10 @@ fun TomaSettingsScreen(
     onLanguage: (Int) -> Unit,
     onSwapModel: () -> Unit,
     onResetOnboarding: () -> Unit,
+    voicePrintOn: Boolean = true,
+    voiceEnrolled: Boolean = false,
+    onVoicePrintToggle: (Boolean) -> Unit = {},
+    onEnrolVoice: () -> Unit = {},
 ) {
     var tab by remember { mutableStateOf(0) } // 0 شخصيتها، 1 صلاحياتها
     var newKey by remember { mutableStateOf("") }
@@ -238,6 +242,16 @@ fun TomaSettingsScreen(
                 "الموديل: $modelLabel — بيتحدد أول أمر",
                 stringResource(R.string.act_check), onCheckKey
             )
+            // بصمة الصوت: محافظة — الرفض بس لما تكون متأكدة
+            PermissionRow(
+                "بصمة صوتك",
+                if (!voiceEnrolled) "مش مسجلة — التطبيق شغال عادي من غيرها"
+                else if (voicePrintOn) "مسجلة وشغالة — بيسمعك إنت بس"
+                else "مسجلة ومقفولة",
+                if (voiceEnrolled) (if (voicePrintOn) "اقفل" else "شغّل") else "سجّل"
+            ) {
+                if (!voiceEnrolled) onEnrolVoice() else onVoicePrintToggle(!voicePrintOn)
+            }
             // مخرج من أي طريق مسدود: شاشة البداية تفتح من الأول تاني
             PermissionRow(
                 "أعد الإعداد",

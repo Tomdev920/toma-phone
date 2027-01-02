@@ -458,6 +458,9 @@ private fun SettingsRoute(onBack: () -> Unit) {
     var lastResult by remember { mutableStateOf("") }
     var selfTestBusy by remember { mutableStateOf(false) }
     var selfTestFile by remember { mutableStateOf<java.io.File?>(null) }
+    // بصمة الصوت
+    var voicePrintOn by remember { mutableStateOf(com.tamer.toma.voice.VoiceGate.isOn(ctx)) }
+    var voiceEnrolled by remember { mutableStateOf(com.tamer.toma.voice.VoiceGate.hasProfile(ctx)) }
     var commands by remember { mutableStateOf(CommandLog.load(ctx)) }
     var logOpen by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
@@ -521,6 +524,20 @@ private fun SettingsRoute(onBack: () -> Unit) {
         },
         onSwapModel = { TomaLog.line("UI", "model-swap", "تصميم بس — مفيش تبديل موديل") },
         onResetOnboarding = { com.tamer.toma.ui.OnboardingFlow.reset(ctx) },
+        voicePrintOn = voicePrintOn,
+        voiceEnrolled = voiceEnrolled,
+        onVoicePrintToggle = {
+            com.tamer.toma.voice.VoiceGate.setOn(ctx, it)
+            voicePrintOn = it
+        },
+        onEnrolVoice = {
+            scope.launch {
+                TomaLog.line("VOICE", "enrol-start", "")
+                com.tamer.toma.voice.VoiceGate.enrol(ctx)
+                voiceEnrolled = com.tamer.toma.voice.VoiceGate.hasProfile(ctx)
+                voicePrintOn = com.tamer.toma.voice.VoiceGate.isOn(ctx)
+            }
+        },
         accessibilityHint = if (a11yOn) "تومة تقدر تقرا الشاشة وتلمس بدالك."
         else "من غيرها تومة مش هتقدر تشوف الشاشة ولا تدوس. فعّلها من إعدادات أندرويد.",
         keySaved = keySet,

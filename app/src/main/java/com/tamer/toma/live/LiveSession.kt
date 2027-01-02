@@ -817,6 +817,8 @@ object LiveSession {
                     // السيرفر هو اللي بيقرر بداية ونهاية الكلام. القمة للمعلومة بس.
                     // «سمعت» = قمة خام فوق حد السكوت. gPeak مع مكسب x3 كان تقريبًا دايمًا > 0
                     // فالمؤقّت كان بيتصفّر كل فريم والفقاعة عمرها ما تقول «مش سامعك».
+                    // بصمة الصوت: الفريم الخام (من غير مكسب) للبوابة
+                    runCatching { com.tamer.toma.voice.VoiceGate.addFrame(buf, n) }
                     lastRawPeak = peak
                     // الأرضية بتتحرك مع الهدوء: تنزل بسرعة لو الشاشة أهدى، وتطلع ببطء شديد.
                     // رقم ثابت مابيفرّقش عند جهازه (سكوت 244، كلام 236–429)، فالمقارنة بالأرضية.
@@ -1612,6 +1614,7 @@ object LiveSession {
                     // نوبة جديدة من المستخدم: الطريق المسمّى يرجع يشتغل لو كان وقف،
                     // والتكرار اللي فات مش تكرار للطلب الجديد
                     LiveSession.resetDedupe()
+                    com.tamer.toma.voice.VoiceGate.beginUtterance()
                     armedUntil = SystemClock.elapsedRealtime() + 3000
                     TomaLog.line("LIVE", "arm", "peak=$armedPeak | speaking=$speaking")
                 } else if (!turnArmed) {
@@ -1769,6 +1772,25 @@ object LiveSession {
             }
             if (calls != null && calls.length() > 0) {
                 val ctx = LiveSession.appCtx ?: return
+                // بوابة الصوت: رفض بس لو التشابه أقل بوضوح والجملة طويلة كفاية
+                val verdict = runCatching { com.tamer.toma.voice.VoiceGate.decide() }.getOrDefault("accept")
+                if (verdict == "refuse") {
+                    TomaLog.line("VOICE", "blocked", "verdict=refuse")
+                    val blockedVoice = JSONArray()
+                    for (i in 0 until calls.length()) {
+                        val ci = calls.optJSONObject(i) ?: continue
+                        blockedVoice.put(
+                            JSONObject().put("id", ci.optString("id")).put("name", ci.optString("name", "run"))
+                                .put("response", JSONObject().put("result", "الصوت ده مش صوت تامر — مش هنفذ"))
+                        )
+                    }
+                    runCatching {
+                        webSocket.send(
+                            JSONObject().put("toolResponse", JSONObject().put("functionResponses", blockedVoice)).toString()
+                        )
+                    }
+                    return
+                }
                 val validCalls = ArrayList<ToolCall>()
                 for (i in 0 until calls.length()) {
                     val c = calls.optJSONObject(i) ?: continue

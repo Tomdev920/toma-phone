@@ -23,6 +23,8 @@ class TomaApp : Application() {
         // الفهرس من القرص فورًا، والتحديث في الخلفية
         com.tamer.toma.data.AppIndex.cached(this)
         com.tamer.toma.data.AppIndex.refreshAsync(this)
+        // بصمة الصوت (لو متسجلة) — من غير تسجيل بتفضل مقفولة
+        com.tamer.toma.voice.VoiceGate.init(this)
         TomaLog.line("APP", "start", "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     }
 
