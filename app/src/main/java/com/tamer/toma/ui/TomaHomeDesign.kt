@@ -203,46 +203,13 @@ private fun SuggestionLine() {
     }
 }
 
-/** الشريط الأبيض بيتزحلق بين الوضعين بدل ما ينط، ولون النص بيتدرّج مع الحركة. */
+/** نفس السلايدر المشترك اللي في الإعدادات — نسخة واحدة بس في الكود. */
 @Composable
 private fun ModeBar(fullControl: Boolean, onChange: (Boolean) -> Unit) {
-    val slot = HomeMath.modeSlot(fullControl)
-    val f by animateFloatAsState(
-        targetValue = HomeMath.pillFraction(slot),
-        animationSpec = tween(300, easing = FastOutSlowInEasing),
-        label = "mode"
+    TomaSegmented(
+        options = HomeMath.MODE_LABELS,
+        selected = HomeMath.modeSlot(fullControl),
+        onSelect = { onChange(it == 0) },
+        fontFamily = TomaDesign.Body
     )
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
-            .background(TomaDesign.Glass).padding(6.dp)
-    ) {
-        val half = maxWidth / 2
-        // absoluteOffset مش offset: offset بيتعكس في RTL فكان بيودّي الشريط للجهة الغلط.
-        // هنا ١ = يمين دايمًا، والعنصر الأول («تحكّم كامل») هو اللي على اليمين في RTL.
-        Box(
-            Modifier
-                .absoluteOffset(x = half * f)
-                .width(half)
-                .height(50.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color.White)
-        )
-        Row(Modifier.fillMaxWidth()) {
-            ModeItem(HomeMath.MODE_LABELS[0], slot == 0, Modifier.weight(1f)) { onChange(true) }
-            ModeItem(HomeMath.MODE_LABELS[1], slot == 1, Modifier.weight(1f)) { onChange(false) }
-        }
-    }
-}
-
-@Composable
-private fun ModeItem(label: String, active: Boolean, m: Modifier, onTap: () -> Unit) {
-    val color by animateColorAsState(
-        targetValue = if (active) Color.Black else TomaDesign.Soft,
-        animationSpec = tween(300),
-        label = "modeText"
-    )
-    Box(m.height(50.dp).clip(RoundedCornerShape(50)).clickable { onTap() },
-        contentAlignment = Alignment.Center) {
-        Text(label, color = color, fontFamily = TomaDesign.Body, fontSize = 16.sp)
-    }
 }

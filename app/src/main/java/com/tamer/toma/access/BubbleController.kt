@@ -590,6 +590,37 @@ object BubbleController {
             if (visible) show(service)
             return
         }
+        // المكان اللي الفقاعة صغرت عنده في الشاشة الرئيسية بيتطبّق لحظة الإظهار، مش عند الإنشاء
+        if (visible) {
+            val pc = pendingCenter
+            val lp = params
+            val manager = wm
+            if (pc != null && lp != null && manager != null) {
+                pendingCenter = null
+                val bounds = runCatching { manager.currentWindowMetrics.bounds }.getOrNull()
+                val ins = runCatching {
+                    manager.currentWindowMetrics.windowInsets
+                        .getInsetsIgnoringVisibility(
+                            android.view.WindowInsets.Type.systemBars() or
+                                android.view.WindowInsets.Type.displayCutout()
+                        )
+                }.getOrNull()
+                val (nx, ny) = BubbleMath.clampCenter(
+                    centerX = pc.x,
+                    centerY = pc.y,
+                    screenW = bounds?.width() ?: v.resources.displayMetrics.widthPixels,
+                    screenH = bounds?.height() ?: v.resources.displayMetrics.heightPixels,
+                    size = lp.width,
+                    sizeH = lp.height,
+                    topInset = ins?.top ?: 0,
+                    bottomInset = ins?.bottom ?: 0
+                )
+                lp.x = nx
+                lp.y = ny
+                runCatching { manager.updateViewLayout(v, lp) }
+                TomaLog.line("BUBBLE", "place-applied", "($nx,$ny) | size=${lp.width}x${lp.height}")
+            }
+        }
         val target = if (visible) View.VISIBLE else View.GONE
         runCatching { v.visibility = target }
         panel?.let { runCatching { it.visibility = target } }

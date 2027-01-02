@@ -191,6 +191,10 @@ private fun TomaRoot() {
     var bubbleCenter by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     // وضع التحكم: نفس الإعداد المخزّن (Prefs.continuous) — مفيش حالة جديدة مخترعة
+    // تصميم بس (مش بيتخزن ومش بيغيّر حاجة): اللغة والصوت ويرد على النداء
+    var language by remember { mutableStateOf(0) }
+    var voice by remember { mutableStateOf(0) }
+    var respondOn by remember { mutableStateOf(true) }
     var fullControl by remember { mutableStateOf(Prefs.continuous(ctx)) }
 
     // الحالة بتتقرا من حالة الجلسة الحالية نفسها
@@ -304,6 +308,14 @@ private fun SettingsRoute(onBack: () -> Unit) {
 
     com.tamer.toma.ui.TomaSettingsScreen(
         accessibilityOn = a11yOn,
+        fullControl = Prefs.continuous(ctx),
+        language = language,
+        voice = voice,
+        respondOn = respondOn,
+        onModeChange = { on -> Prefs.setContinuous(ctx, on) },
+        onLanguage = { language = it },
+        onVoice = { voice = it },
+        onRespondToggle = { respondOn = it },
         accessibilityHint = if (a11yOn) "تومة تقدر تقرا الشاشة وتلمس بدالك."
         else "من غيرها تومة مش هتقدر تشوف الشاشة ولا تدوس. فعّلها من إعدادات أندرويد.",
         keySaved = keySet,
