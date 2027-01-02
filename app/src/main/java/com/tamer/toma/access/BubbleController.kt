@@ -528,6 +528,13 @@ object BubbleController {
         runCatching { wm?.updateViewLayout(p, plp) }
     }
 
+    /** مركز الفقاعة على الشاشة (بكسل) — القطرة الطائرة بترجع ناحيته بعد ما تخلص. */
+    fun centerOnScreen(): android.graphics.Point? {
+        val lp = params ?: return null
+        if (view == null) return null
+        return android.graphics.Point(lp.x + lp.width / 2, lp.y + lp.height / 2)
+    }
+
     private fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()
 
     private fun clampX(x: Int, size: Int, screenW: Int): Int = x.coerceIn(0, (screenW - size).coerceAtLeast(0))

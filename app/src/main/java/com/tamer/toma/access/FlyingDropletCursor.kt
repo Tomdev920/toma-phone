@@ -64,7 +64,9 @@ object FlyingDropletCursor {
 
     private const val FLIGHT_MS = 200L
     private const val PULSE_MS = 420L
-    private const val KEEP_AFTER_PULSE_MS = 120L
+    /** بعد آخر دوسة: القطرة بتفضل ظاهرة ٤٥٠٠ms وبعدها بترجع للفقاعة وتختفي. */
+    private const val IDLE_MS = 4_500L
+    private const val LEAVE_MS = 380L
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -281,12 +283,51 @@ object FlyingDropletCursor {
                     cy = ty
                     pulseToken.intValue += 1
                     bubbleState.value = BubbleState.DONE
-                    val r = Runnable {
-                        runCatching { frame.visibility = View.GONE }
-                        bubbleState.value = BubbleState.IDLE
-                    }
+                    // مش بتختفي على طول: بتستنى ٤٥٠٠ms من غير حركة، وبعدها ترجع ناحية الفقاعة
+                    val r = Runnable { goHome() }
                     hideRunnable = r
-                    main.postDelayed(r, PULSE_MS + KEEP_AFTER_PULSE_MS)
+                    main.postDelayed(r, IDLE_MS)
+                }
+            })
+            start()
+        }
+        animator = a
+    }
+
+    /** رجوع هادي ناحية الفقاعة (أو حافة الشاشة لو مفيش فقاعة)، وبعدها تختفي. */
+    private fun goHome() {
+        val manager = wm ?: return
+        val frame = holder ?: return
+        val lp = params ?: return
+        val bounds = runCatching { manager.currentWindowMetrics.bounds }.getOrNull()
+        val screenW = (bounds?.width() ?: frame.resources.displayMetrics.widthPixels).toFloat()
+        val screenH = (bounds?.height() ?: frame.resources.displayMetrics.heightPixels).toFloat()
+        val home = runCatching { BubbleController.centerOnScreen() }.getOrNull()
+        val hx = home?.x?.toFloat() ?: (screenW - lp.width)
+        val hy = home?.y?.toFloat() ?: (screenH * 0.6f)
+        val sx = cx
+        val sy = cy
+        val half = lp.width / 2f
+        bubbleState.value = BubbleState.IDLE
+        val a = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = LEAVE_MS
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+            addUpdateListener { va ->
+                val t = va.animatedValue as Float
+                val px = sx + (hx - sx) * t
+                val py = sy + (hy - sy) * t
+                cx = px
+                cy = py
+                lp.x = (px - half).toInt()
+                lp.y = (py - half).toInt()
+                runCatching { manager.updateViewLayout(frame, lp) }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    runCatching { frame.visibility = View.GONE }
+                    cx = -1f
+                    cy = -1f
+                    TomaLog.line("CURSOR", "home", "رجعت واختفت")
                 }
             })
             start()
