@@ -455,10 +455,17 @@ object LiveSession {
             val bos = java.io.ByteArrayOutputStream()
             bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos)
             val b64 = android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
-            val blob = JSONObject().put("mimeType", "image/jpeg").put("data", b64)
+            // mediaChunks مهجور على الموديل ده (أول صورة بس هي اللي بتتقري)،
+            // فالصورة بتروح كجزء من نوبة clientContent
+            val part = JSONObject().put(
+                "inlineData",
+                JSONObject().put("mimeType", "image/jpeg").put("data", b64)
+            )
             val frame = JSONObject().put(
-                "realtimeInput",
-                JSONObject().put("mediaChunks", JSONArray().put(blob))
+                "clientContent",
+                JSONObject()
+                    .put("turns", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(part))))
+                    .put("turnComplete", false)
             )
             socket.send(frame.toString())
             true
