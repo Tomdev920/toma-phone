@@ -354,6 +354,23 @@ object LiveSession {
     /** آخر طلب قاله هو — بيستخدم في مطابقة المنتج قبل الدوس. */
     @Volatile var lastUserRequest = ""
 
+    /**
+     * كلام بيدّعي فعل («دورت»، «فتحت»، «دوست») من غير أي أداة اتنفّذت في النوبة دي.
+     * الفقاعة مابتعرضهوش: المستخدم ما يسمعش فعل ماحصلش.
+     */
+    @Volatile private var toolCallsThisTurn = 0
+
+    private val CLAIM_WORDS = listOf(
+        "دورت", "بحثت", "فتحت", "دوست", "ضغطت", "قفلت", "قفلته", "بعتت", "بعت",
+        "مسحت", "حذفت", "شغلت", "نزلت", "كتبت", "عملت", "جربت",
+        "i searched", "i opened", "i tapped", "i sent", "i closed", "i tried"
+    )
+
+    private fun looksLikeClaim(t: String): Boolean {
+        val low = t.lowercase()
+        return CLAIM_WORDS.any { low.contains(it) }
+    }
+
     /** وضع صامت: مبنشغّلش صوت الرد، بنقرا النص من outputTranscription. */
     @Volatile private var silentOut = true
 
@@ -377,6 +394,11 @@ object LiveSession {
     private fun onModelText(text: String) {
         val t = text.trim()
         if (t.isEmpty()) return
+        // ادّعاء فعل من غير أداة: بيترمي ومابيتقالش
+        if (toolCallsThisTurn == 0 && looksLikeClaim(t)) {
+            TomaLog.line("CLAIM", "rejected", "toolCalls=0 | ${t.take(60)}")
+            return
+        }
         com.tamer.toma.voice.VoiceRunner.setSayText(t.take(400))
         if (shouldSpeak() && t != lastSpokenText) {
             lastSpokenText = t
@@ -1743,6 +1765,7 @@ object LiveSession {
                 heardText = ""
                 saidText = ""
                 turnArmed = false
+                toolCallsThisTurn = 0
                 val heardThisTurn = turnHeard
                 turnHeard = ""
                 energySeen = false
@@ -1772,6 +1795,7 @@ object LiveSession {
             }
             // أداة: معالجة جميع functionCalls في الرسالة (وليس الأول فقط)
             val calls = o.optJSONObject("toolCall")?.optJSONArray("functionCalls")
+            if (calls != null && calls.length() > 0) toolCallsThisTurn += 1
             if (calls != null && calls.length() > 0 &&
                 !turnArmed && SystemClock.elapsedRealtime() > armedUntil
             ) {
