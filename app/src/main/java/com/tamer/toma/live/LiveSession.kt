@@ -262,7 +262,7 @@ object LiveSession {
         val ms = SystemClock.elapsedRealtime() - base
         if (ms > SILENT_LABEL_MS && !silentLogged) {
             silentLogged = true
-            TomaLog.line("PANEL", "silent", "raw=$lastRawPeak | ms=$ms")
+            TomaLog.line("PANEL", "silent", "raw=$lastRawPeak | floor=$noiseFloor | ms=$ms")
         }
         return ms
     }
@@ -706,7 +706,15 @@ object LiveSession {
                     // «سمعت» = قمة خام فوق حد السكوت. gPeak مع مكسب x3 كان تقريبًا دايمًا > 0
                     // فالمؤقّت كان بيتصفّر كل فريم والفقاعة عمرها ما تقول «مش سامعك».
                     lastRawPeak = peak
-                    if (peak >= SILENCE_PEAK) {
+                    // الأرضية بتتحرك مع الهدوء: تنزل بسرعة لو الشاشة أهدى، وتطلع ببطء شديد.
+                    // رقم ثابت مابيفرّقش عند جهازه (سكوت 244، كلام 236–429)، فالمقارنة بالأرضية.
+                    noiseFloor = when {
+                        noiseFloor <= 0 -> peak
+                        peak < noiseFloor -> (noiseFloor * 0.7f + peak * 0.3f).toInt()
+                        else -> (noiseFloor * 0.999f + peak * 0.001f).toInt()
+                    }
+                    if (noiseFloor < 30) noiseFloor = 30
+                    if (peak > noiseFloor * 1.2f + 30f) {
                         lastAudibleAt = now
                         silentLogged = false
                     }
@@ -741,7 +749,8 @@ object LiveSession {
                         if (!energySeen) {
                             // أول صوت في الدور: نبدأ قراءة الشاشة بدل ما نستنى آخر الجملة
                             com.tamer.toma.access.Prefetch.start(
-                                com.tamer.toma.access.TomaAccessibilityService.instance
+                                com.tamer.toma.access.TomaAccessibilityService.instance,
+                                heardText
                             )
                         }
                         energySeen = true
@@ -1495,8 +1504,10 @@ object LiveSession {
                 if (canArm) {
                     turnArmed = true
                     actionMode = false
-                    // نوبة جديدة من المستخدم: الطريق المسمّى يرجع يشتغل لو كان وقف
+                    // نوبة جديدة من المستخدم: الطريق المسمّى يرجع يشتغل لو كان وقف،
+                    // والتكرار اللي فات مش تكرار للطلب الجديد
                     com.tamer.toma.access.MoveLoop.reset()
+                    LiveSession.resetDedupe()
                     armedUntil = SystemClock.elapsedRealtime() + 3000
                     TomaLog.line("LIVE", "arm", "peak=$armedPeak | speaking=$speaking")
                 } else if (!turnArmed) {
@@ -1849,11 +1860,17 @@ object LiveSession {
     ) {
         val key = normKey(lines)
         val now = SystemClock.elapsedRealtime()
+        // الجملة اللي هو قالها من شوية طلب جديد، مش تكرار. التكرار اللي بنمسكه
+        // هو لوب من الموديل جوّه نفس النوبة، أو فعل مش بيرجع (اتصال/رسالة/منبه/تذكير/إشعار).
+        val firstKind = lines.split("\n")
+            .mapNotNull { com.tamer.toma.data.CommandLine.parse(it.trim())?.kind }
+            .firstOrNull()
+        val window = if (firstKind in IRREVERSIBLE_KINDS) DUP_SIDE_EFFECT_MS else DUP_SAME_TURN_MS
         synchronized(seenCommands) {
             val prev = seenCommands[key]
-            if (prev != null && now - prev < 15_000) {
-                TomaLog.line("CMD", "dup", lines.take(50))
-                onDone("تم تجاهل أمر مكرر نُفّذ منذ لحظات.")
+            if (prev != null && now - prev < window) {
+                TomaLog.line("CMD", "dup", "$firstKind | ${now - prev}ms | window=$window | ${lines.take(40)}")
+                onDone("عملت ده لسه دلوقتي — تحب أعيده؟")
                 return
             }
             seenCommands[key] = now
@@ -1884,6 +1901,16 @@ object LiveSession {
             TomaLog.line("LIVE", "listen-resumed", "بعد الأداة | mic=${mic != null}")
             onDone(result)
         }
+    }
+
+    /** الأفعال اللي مش بترجع: دي بس اللي بنمسك تكرارها عبر النوبات. */
+    private val IRREVERSIBLE_KINDS = setOf("call", "sms", "alarm", "reminder", "notify")
+    private const val DUP_SAME_TURN_MS = 4_000L
+    private const val DUP_SIDE_EFFECT_MS = 15_000L
+
+    /** نوبة جديدة من المستخدم: التكرار اللي فات مش له علاقة بالنوبة دي. */
+    fun resetDedupe() {
+        synchronized(seenCommands) { seenCommands.clear() }
     }
 
     private fun normKey(s: String): String = s.lowercase()
