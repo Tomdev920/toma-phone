@@ -482,6 +482,29 @@ class TomaAccessibilityService : AccessibilityService() {
     }
 
     /** زرار الإرسال/البحث في الكيبورد. بيرجّع false لو مفيش خانة بتقبله. */
+    /**
+     * زرار الإرسال/البحث الظاهر على الشاشة قبل Enter. الاعتماد على سلوك Enter
+     * في كل تطبيق هش؛ لو فيه زرار واضح بندوسه، وEnter يبقى fallback.
+     */
+    fun pressSendOrSearch(): Boolean {
+        val labels = listOf(
+            "ارسال", "إرسال", "ارسل", "send", "بحث", "ابحث", "search", "go",
+            "ارسال الرسالة", "إرسال الرسالة", "ابحث في", "تعليق"
+        )
+        val els = runCatching { dumpScreen() }.getOrDefault(emptyList())
+        val hit = els.firstOrNull { e ->
+            if (!e.clickable) return@firstOrNull false
+            val l = "${e.text} ${e.desc} ${e.hint}".trim().lowercase()
+            l.isNotBlank() && labels.any { l == it || l.startsWith(it) || l.contains(it) }
+        }
+        if (hit != null && tapAt(hit.bounds.centerX().toFloat(), hit.bounds.centerY().toFloat())) {
+            TomaLog.line("ACT", "send-button", "index=${hit.index} | ${hit.label.take(20)}")
+            return true
+        }
+        TomaLog.line("ACT", "send-button", "مفيش زرار — Enter")
+        return imeEnter()
+    }
+
     fun imeEnter(): Boolean {
         val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
         val imeAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id

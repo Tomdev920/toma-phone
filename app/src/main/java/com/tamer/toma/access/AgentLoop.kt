@@ -414,7 +414,8 @@ object AgentLoop {
                 // تفريغ الخانة: ACTION_SET_TEXT فاضي، وبعدها تحديد الكل ومسح
                 if (!s.clearText(cmd.index)) "مقدرتش أفرّغ خانة الكتابة" else null
             }
-            "enter" -> if (!s.imeEnter()) "مفيش زرار إرسال أو بحث في الخانة" else null
+            // الزرار الظاهر الأول، وEnter fallback
+            "enter" -> if (!s.pressSendOrSearch()) "مفيش زرار إرسال أو بحث في الخانة" else null
             "home" -> {
                 val before = s.currentPackage()
                 if (!s.goHome()) "زر الهوم فشل" else {
