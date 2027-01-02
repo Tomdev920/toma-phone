@@ -317,10 +317,10 @@ object BubbleController {
                         val held = System.currentTimeMillis() - downAt
                         // ٩٠٠ms: أي دوسة عادية أطول من ٦٠٠ms كانت بتتشال وتقفل الجلسة
                         if (held > 900 && !heroMode) {
-                            com.tamer.toma.voice.VoiceLoop.stop("الفقاعة اتشالت")
-                            Prefs.setBubble(ctx, false)
-                            hide(service)
-                            TomaLog.line("BUBBLE", "hidden", "دوسة طويلة")
+                            // الضغط الطويل بيقفل الجلسة بس — الفقاعة بتفضل في مكانها.
+                            // شيلها نهائي من مفتاح الإعدادات، مش من دوسة
+                            com.tamer.toma.voice.VoiceLoop.stop("ضغط طويل على الفقاعة")
+                            TomaLog.line("BUBBLE", "long-press", "الجلسة اتقفلت | الفقاعة في مكانها")
                         } else {
                             // الحاوية فيها طفلين (الفقاعة العادية والقطرة) — دوسة واحدة ممكن
                             // توصل مرتين، فبناخد أول واحدة بس
