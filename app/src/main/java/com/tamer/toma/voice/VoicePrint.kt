@@ -39,7 +39,7 @@ object VoicePrint {
                 val parts = s.split(',').mapNotNull { it.trim().toFloatOrNull() }
                 return if (parts.size == SIZE) Profile(parts.toFloatArray()) else null
             }
-            const val SIZE = 12
+            const val SIZE = 14
         }
     }
 
@@ -110,7 +110,8 @@ object VoicePrint {
     /** كل الفريمات → بصمة (متوسط + انحراف). */
     fun profile(frames: List<Frame>): Profile? {
         if (frames.size < 8) return null
-        val means = FloatArray(6)
+        // ٧ أرقام: طاقة، zcr، f0، وأربع نطاقات — والبصمة متوسط+انحراف لكل واحد
+        val means = FloatArray(7)
         for (f in frames) {
             means[0] += f.energy
             means[1] += f.zcr
@@ -118,7 +119,7 @@ object VoicePrint {
             for (b in 0..3) means[3 + b] += f.bands[b]
         }
         for (i in means.indices) means[i] /= frames.size
-        val stds = FloatArray(6)
+        val stds = FloatArray(7)
         for (f in frames) {
             stds[0] += (f.energy - means[0]) * (f.energy - means[0])
             stds[1] += (f.zcr - means[1]) * (f.zcr - means[1])
@@ -134,7 +135,13 @@ object VoicePrint {
      * (f0 وشكل الطيف) وأقل على الطاقة (بتتغير مع البعد عن المايك).
      */
     fun similarity(a: Profile, b: Profile): Float {
-        val weights = floatArrayOf(0.5f, 0.8f, 2.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f)
+        // ١٤: متوسط+انحراف لسبعة أرقام
+        val weights = floatArrayOf(
+            0.5f, 0.5f,   // energy
+            0.8f, 0.8f,   // zcr
+            2.0f, 2.0f,   // f0 — أهم حاجة في تفريق الأصوات
+            1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f  // شكل الطيف
+        )
         var num = 0.0
         var da = 0.0
         var db = 0.0
