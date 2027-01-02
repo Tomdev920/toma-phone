@@ -1349,7 +1349,6 @@ object LiveSession {
                                                 )
                                                 .put("required", JSONArray().put("lines"))
                                         )
-                                        )
                                 )
                             )
                         )
