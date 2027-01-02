@@ -361,6 +361,9 @@ object LiveSession {
     @Volatile private var toolCallsThisTurn = 0
     /** اترفض ادّعاء في النوبة دي؟ بعدها الكلام بيقف لحد ما أداة تتنفّذ فعلاً. */
     @Volatile private var claimRejectedThisTurn = false
+    /** كام أداة ورا بعض في نفس الهدف — سقف للأوامر الطويلة. */
+    @Volatile private var continueStreak = 0
+    private val MAX_CONTINUE = 10
 
     private val CLAIM_WORDS = listOf(
         "دورت", "بحثت", "فتحت", "دوست", "ضغطت", "قفلت", "قفلته", "بعتت", "بعت",
@@ -1789,6 +1792,7 @@ object LiveSession {
                 turnArmed = false
                 toolCallsThisTurn = 0
                 claimRejectedThisTurn = false
+                continueStreak = 0
                 val heardThisTurn = turnHeard
                 turnHeard = ""
                 energySeen = false
@@ -2084,7 +2088,18 @@ object LiveSession {
                     "q2s=${startAt - queuedAt}ms | s2d=${doneAt - startAt}ms"
             )
             TomaLog.line("LIVE", "listen-resumed", "بعد الأداة | mic=${mic != null}")
-            onDone(result)
+            // أوامر طويلة: بعد كل أداة بنقول للموديل يكمّل لوحده لحد ما الهدف يخلص،
+            // بدل ما يستنى تامر يتكلم تاني. وبعد حد أقصى بنقفله ونطلب منه يسأل.
+            continueStreak += 1
+            val directive = when {
+                continueStreak > MAX_CONTINUE -> {
+                    continueStreak = 0
+                    "\n\n(قف هنا: قول اللي وصلت له في سطر واحد واسألني سؤال واحد لو محتاج قرار.)"
+                }
+                else -> "\n\n(كمّل للخطوة الجاية على طول من غير ما تكلّمني. " +
+                    "لو الهدف اتحقق اكتب done. لو محتاج قرار مني اسأل سؤال واحد قصير.)"
+            }
+            onDone(result + directive)
         }
     }
 
