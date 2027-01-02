@@ -22,12 +22,20 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tamer.toma.R
+import com.tamer.toma.access.BubbleState
+import com.tamer.toma.access.DropletBubble
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -53,6 +61,7 @@ object TomaDesign {
 @Composable
 fun TomaHomeScreen(
     mood: TomaMood,
+    amp: Float,
     fullControl: Boolean,
     onBubbleTap: () -> Unit,
     onModeChange: (Boolean) -> Unit,
@@ -70,7 +79,7 @@ fun TomaHomeScreen(
                 modifier = Modifier.clickable { onSettings() })
         }
         Spacer(Modifier.weight(1f))
-        DropletHero(mood, onBubbleTap)
+        HeroBubble(mood, amp, onBubbleTap)
         Spacer(Modifier.height(28.dp))
         Text("قل مثلًا", color = TomaDesign.Soft, fontSize = 14.sp,
             fontFamily = TomaDesign.Body)
@@ -81,46 +90,68 @@ fun TomaHomeScreen(
     }
 }
 
+/**
+ * الفقاعة هي نفس DropletBubble بتاعة التطبيق — مش رسمة جديدة.
+ * بتتكبر بحجم البطل بتغيير الكثافة (فبترسم فيكتور بحجمها الكامل، مش تكبير صورة)،
+ * وتسلسل الصحوة بيلفها: لفة + تطلع بره + ترجع تتسنتر، والفقاعة نفسها ما اتغيرش شكلها ولا حركتها.
+ */
 @Composable
-private fun DropletHero(mood: TomaMood, onTap: () -> Unit) {
-    val t = rememberInfiniteTransition(label = "hero")
-    val breathe by t.animateFloat(0.97f, 1.03f,
-        infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse), label = "breathe")
-    val spin by t.animateFloat(0f, 360f,
-        infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "spin")
-    Canvas(Modifier.size(220.dp).clickable { onTap() }) {
-        val c = center; val r = size.minDimension / 2.6f
-        val tilt = if (mood == TomaMood.SLEEPING) -18f else 0f
-        val angle = if (mood == TomaMood.THINKING) spin else tilt
-        rotate(angle, c) {
-            scale(breathe, breathe, c) {
-                val p = Path()
-                for (i in 0..71) {
-                    val a = i / 72f * 2f * PI.toFloat()
-                    val wob = 1f + 0.06f * sin(a * 3f + spin / 40f)
-                    val tail = if (sin(a) < -0.92f) 1.35f else 1f
-                    val x = c.x + cos(a) * r * wob
-                    val y = c.y + sin(a) * r * wob * tail
-                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-                }
-                p.close()
-                drawPath(p, Brush.radialGradient(
-                    listOf(TomaDesign.OrangeLight, TomaDesign.Orange),
-                    center = Offset(c.x - r / 3, c.y - r / 3), radius = r * 1.8f))
-                // خطوط الصوت
-                val bars = if (mood == TomaMood.LISTENING) 5 else 3
-                for (i in 0 until bars) {
-                    val x = c.x + (i - bars / 2) * r / 4.5f
-                    val h = r * (0.35f + 0.25f * sin(spin / 30f + i))
-                    drawLine(Color.White, Offset(x, c.y - h / 2),
-                        Offset(x, c.y + h / 2), strokeWidth = r / 9f)
+private fun HeroBubble(mood: TomaMood, amp: Float, onTap: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val spin = remember { Animatable(0f) }
+    val dx = remember { Animatable(0f) }
+    val dy = remember { Animatable(0f) }
+    var waking by remember { mutableStateOf(false) }
+    val k = 2.6f
+    val baseDensity = LocalDensity.current
+    val interaction = remember { MutableInteractionSource() }
+
+    Box(
+        Modifier
+            .size((84f * k).dp, (64f * k).dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = !waking
+            ) {
+                waking = true
+                onTap()
+                scope.launch {
+                    launch {
+                        spin.animateTo(
+                            spin.value + 720f,
+                            tween(900, easing = FastOutSlowInEasing)
+                        )
+                    }
+                    dx.animateTo(170f, tween(300, easing = FastOutSlowInEasing))
+                    dy.animateTo(-70f, tween(300, easing = FastOutSlowInEasing))
+                    dx.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
+                    dy.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
+                    spin.snapTo(spin.value % 360f)
+                    waking = false
                 }
             }
+            .graphicsLayer {
+                translationX = dx.value.dp.toPx()
+                translationY = dy.value.dp.toPx()
+                rotationZ = spin.value
+            }
+    ) {
+        CompositionLocalProvider(
+            LocalDensity provides Density(baseDensity.density * k, baseDensity.fontScale)
+        ) {
+            DropletBubble(
+                state = when (mood) {
+                    TomaMood.LISTENING -> BubbleState.LISTENING
+                    TomaMood.THINKING -> BubbleState.THINKING
+                    TomaMood.EXECUTING -> BubbleState.EXECUTING
+                    TomaMood.WAKING -> BubbleState.IDLE
+                    TomaMood.SLEEPING -> BubbleState.IDLE
+                },
+                voiceAmp = amp,
+                flipped = false
+            )
         }
-        if (mood == TomaMood.SLEEPING)
-            drawCircle(TomaDesign.Soft, r / 14f,
-                Offset(c.x + r * 1.15f, c.y - r * 1.1f), style = Stroke(2f))
     }
 }
 

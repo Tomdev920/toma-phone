@@ -148,10 +148,11 @@ private fun TomaRoot() {
     BackHandler(enabled = showSettings) { showSettings = false }
 
     if (showSettings) {
-        SettingsScreen(onBack = { showSettings = false })
+        SettingsRoute(onBack = { showSettings = false })
     } else {
         TomaHomeScreen(
             mood = mood,
+            amp = vstate.amp,
             fullControl = fullControl,
             onBubbleTap = {
                 val ok = androidx.core.content.ContextCompat.checkSelfPermission(
@@ -173,7 +174,7 @@ private fun TomaRoot() {
 }
 
 @Composable
-private fun SettingsScreen(onBack: () -> Unit) {
+private fun SettingsRoute(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val tick by a11yTick
@@ -181,8 +182,6 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var geminiKey by remember { mutableStateOf("") }
     var keySet by remember { mutableStateOf(Prefs.hasKey(ctx)) }
     var bubbleOn by remember { mutableStateOf(Prefs.bubbleOn(ctx)) }
-
-    var command by remember { mutableStateOf("") }
     var lastResult by remember { mutableStateOf("") }
     var selfTestBusy by remember { mutableStateOf(false) }
     var selfTestFile by remember { mutableStateOf<java.io.File?>(null) }
@@ -192,9 +191,6 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
     val a11yOn = remember(tick) { TomaAccessibilityService.isConnected() }
     val vstate = VoiceRunner.state.value
-    val busy = vstate.busy
-    val listening = vstate.listening
-    val heard = vstate.heard
 
     val micPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -222,247 +218,103 @@ private fun SettingsScreen(onBack: () -> Unit) {
         commands = CommandLog.load(ctx)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onBack() }) { Text("رجوع", color = AccentDeep, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.weight(1f))
-            Text("الإعدادات", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Spacer(Modifier.weight(1f))
-            Spacer(Modifier.width(56.dp))
-        }
-        Spacer(Modifier.height(10.dp))
-        Text("تومة", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Ink)
-        Text(
-            "بتشوف الشاشة وتنفّذ طلبك — مش بتخمّن",
-            fontSize = 14.sp, color = Soft, textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(20.dp))
-
-        // ---- حالة خدمة الوصول ----
-        A11yCard()
-        Spacer(Modifier.height(14.dp))
-
-        // ---- المفتاح: أول حاجة وأهم حاجة ----
-        SectionCard(if (keySet) "المفتاح" else "حط مفتاح Gemini عشان نبدأ") {
-            OutlinedTextField(
-                value = geminiKey,
-                onValueChange = { geminiKey = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(if (keySet) "مفتاح جديد (لو عايز تغيّره)" else "Gemini API key") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp)
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    if (geminiKey.isBlank()) {
-                        lastResult = "اكتب المفتاح الأول"
-                    } else {
-                        Prefs.setGeminiKey(ctx, geminiKey)
-                        geminiKey = ""
-                        keySet = Prefs.hasKey(ctx)
-                        lastResult = "المفتاح اتحفظ مشفّر ✓"
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentDeep, contentColor = Color.White)
-            ) { Text(if (keySet) "تغيير المفتاح" else "حفظ المفتاح", fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                if (keySet) "مفتاح محفوظ ✓ (مشفّر على الجهاز)" else "لسه مفيش مفتاح محفوظ",
-                color = if (keySet) Good else Bad,
-                fontSize = 12.sp
-            )
-            val modelName = Planner.modelLabel.value
-            Text(
-                if (modelName.isBlank()) "الموديل: بيتحدد أول أمر" else "الموديل: $modelName",
-                color = Soft,
-                fontSize = 12.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    lastResult = "بفحص المفتاح..."
-                    scope.launch {
-                        val r = withContext(kotlinx.coroutines.Dispatchers.IO) { Planner.checkKey(ctx) }
-                        lastResult = r
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(46.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) { Text("افحص المفتاح", color = AccentDeep, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("الفقاعة العايمة", color = Ink, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = bubbleOn,
-                    onCheckedChange = { on ->
-                        bubbleOn = on
-                        Prefs.setBubble(ctx, on)
-                        val svc = TomaAccessibilityService.instance
-                        if (svc != null) {
-                            if (on) com.tamer.toma.access.BubbleController.show(svc)
-                            else com.tamer.toma.access.BubbleController.hide(svc)
-                        }
-                    }
+    com.tamer.toma.ui.TomaSettingsScreen(
+        accessibilityOn = a11yOn,
+        accessibilityHint = if (a11yOn) "تومة تقدر تقرا الشاشة وتلمس بدالك."
+        else "من غيرها تومة مش هتقدر تشوف الشاشة ولا تدوس. فعّلها من إعدادات أندرويد.",
+        keySaved = keySet,
+        modelLabel = Planner.modelLabel.value.ifBlank { "بيتحدد أول أمر" },
+        bubbleOn = bubbleOn,
+        listening = vstate.listening,
+        heard = vstate.heard,
+        lastResult = lastResult,
+        commands = commands.map {
+            com.tamer.toma.ui.TomaCommandRow(it.request, "${time(it.ts)} · ${it.result}", it.ok)
+        },
+        selfTestBusy = selfTestBusy,
+        selfTestReady = selfTestFile != null,
+        onBack = onBack,
+        onAccessibilitySettings = {
+            runCatching {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // ---- الأمر ----
-        SectionCard("قولّها تعمل إيه") {
-            // الزرار الصوتي: بيسمع بالمصري، بيعرض اللي سمعه، وبعدها ينفّذ.
-            Button(
-                onClick = { startListen() },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (listening) Bad else AccentDeep,
-                    contentColor = Color.White
-                )
-            ) {
-                Text(
-                    if (listening) "بسمع... دوس توقف" else "اتكلم — وبعدها يفضل سامع",
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (heard.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text("سمعت: «$heard»", color = Soft, fontSize = 13.sp)
-            }
-            Spacer(Modifier.height(8.dp))
-            // اختبار المايك: ٥ ثواني تتسجل في ملف يتسمع — يفرّق بين مايك ميت وجلسة ميتة
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        if (selfTestBusy) return@OutlinedButton
-                        selfTestBusy = true
-                        lastResult = "بسجّل ٥ ثواني…"
-                        Thread {
-                            val f = com.tamer.toma.voice.MicSelfTest.record(ctx)
-                            selfTestFile = f
-                            selfTestBusy = false
-                            lastResult = if (f == null) "الاختبار فشل — شوف اللوج"
-                            else "التسجيل جاهز: ${f.name}"
-                        }.start()
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { Text(if (selfTestBusy) "بسجّل…" else "اختبر المايك") }
-                selfTestFile?.let { f ->
-                    OutlinedButton(
-                        onClick = { com.tamer.toma.voice.MicSelfTest.play(ctx, f) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("اسمّعه") }
-                    OutlinedButton(
-                        onClick = { com.tamer.toma.voice.MicSelfTest.share(ctx, f) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("ابعته") }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = command,
-                onValueChange = { command = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("مثال: افتح يوتيوب واعمل سكرول تحت") },
-                minLines = 2,
-                shape = RoundedCornerShape(14.dp)
-            )
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = {
-                    if (command.isBlank() || busy) return@Button
-                    // لو كتب مفتاح في الخانة ونسي يحفظه، بنحفظه هنا بدل ما نفشل بعدين
-                    if (geminiKey.isNotBlank()) {
-                        Prefs.setGeminiKey(ctx, geminiKey)
-                        geminiKey = ""
-                        keySet = Prefs.hasKey(ctx)
-                    }
-                    if (!keySet) {
-                        lastResult = "مفيش مفتاح Gemini — اكتبه فوق واضغط «حفظ المفتاح»"
-                        return@Button
-                    }
-                    if (!TomaAccessibilityService.isConnected()) {
-                        lastResult = "خدمة الوصول مقفولة — دوس «فعّل خدمة تومة» فوق وفعّلها من إعدادات أندرويد"
-                        return@Button
-                    }
-                    VoiceRunner.run(ctx, command.trim())
-                    command = ""
-                },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White)
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp
-                    )
-                    Spacer(Modifier.width(10.dp))
-                }
-                Text(if (busy) "بتنفّذ..." else "نفّذ", fontWeight = FontWeight.Bold)
-            }
-            if (lastResult.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(lastResult, color = Ink, fontSize = 14.sp)
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // ---- آخر الأوامر ----
-        SectionCard("آخر الأوامر") {
-            if (commands.isEmpty()) {
-                Text("لسه مفيش أوامر.", color = Soft, fontSize = 13.sp)
+        },
+        onChangeKey = { k ->
+            if (k.isBlank()) {
+                lastResult = "اكتب المفتاح الأول"
             } else {
-                commands.take(10).forEach { c ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Text(c.request, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "${time(c.ts)} · ${c.result}",
-                            color = if (c.ok) Good else Bad,
-                            fontSize = 12.sp
-                        )
-                        HorizontalDivider(color = Line, modifier = Modifier.padding(top = 6.dp))
+                Prefs.setGeminiKey(ctx, k)
+                geminiKey = ""
+                keySet = Prefs.hasKey(ctx)
+                lastResult = "المفتاح اتحفظ مشفّر ✓"
+            }
+        },
+        onKeyEdit = { geminiKey = it },
+        onCheckKey = {
+            lastResult = "بفحص المفتاح..."
+            scope.launch {
+                val r = withContext(kotlinx.coroutines.Dispatchers.IO) { Planner.checkKey(ctx) }
+                lastResult = r
+            }
+        },
+        onBubbleToggle = { on ->
+            bubbleOn = on
+            Prefs.setBubble(ctx, on)
+            val svc = TomaAccessibilityService.instance
+            if (svc != null) {
+                if (on) com.tamer.toma.access.BubbleController.show(svc)
+                else com.tamer.toma.access.BubbleController.hide(svc)
+            }
+        },
+        onListenToggle = { startListen() },
+        onTestMic = {
+            if (!selfTestBusy) {
+                selfTestBusy = true
+                lastResult = "بسجّل ٥ ثواني…"
+                Thread {
+                    val f = com.tamer.toma.voice.MicSelfTest.record(ctx)
+                    selfTestFile = f
+                    selfTestBusy = false
+                    lastResult = if (f == null) "الاختبار فشل — شوف اللوج"
+                    else "التسجيل جاهز: ${f.name}"
+                }.start()
+            }
+        },
+        onPlaySelfTest = { selfTestFile?.let { com.tamer.toma.voice.MicSelfTest.play(ctx, it) } },
+        onShareSelfTest = { selfTestFile?.let { com.tamer.toma.voice.MicSelfTest.share(ctx, it) } },
+        onRunCommand = { text ->
+            var ran = false
+            if (text.isNotBlank() && !vstate.busy) {
+                // لو كتب مفتاح في الخانة ونسي يحفظه، بنحفظه هنا بدل ما نفشل بعدين
+                if (geminiKey.isNotBlank()) {
+                    Prefs.setGeminiKey(ctx, geminiKey)
+                    geminiKey = ""
+                    keySet = Prefs.hasKey(ctx)
+                }
+                when {
+                    !keySet -> lastResult = "مفيش مفتاح Gemini — اكتبه فوق واضغط «تغيير المفتاح»"
+                    !TomaAccessibilityService.isConnected() ->
+                        lastResult = "خدمة الوصول مقفولة — دوس «إعدادات الوصول» وفعّلها من إعدادات أندرويد"
+                    else -> {
+                        VoiceRunner.run(ctx, text.trim())
+                        ran = true
                     }
                 }
             }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // ---- لوج التطوير (مؤقت) ----
-        OutlinedButton(
-            onClick = {
-                logText = TomaLog.dump(ctx).ifBlank { "(اللوج فاضي — نفّذ أمر الأول)" }
-                logOpen = true
-            },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp)
-        ) { Text("لوج التطوير (مؤقت)", color = Soft, fontWeight = FontWeight.Bold) }
-
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = {
-                runCatching {
-                    ctx.startActivity(Intent(ctx, TestActivity::class.java))
-                }.onFailure { lastResult = "مقدرتش أفتح شاشة الاختبار" }
-            },
-            modifier = Modifier.fillMaxWidth().height(44.dp),
-            shape = RoundedCornerShape(14.dp)
-        ) { Text("اختبار الحركة", color = Soft, fontSize = 12.sp) }
-
-        Spacer(Modifier.height(24.dp))
-    }
+            ran
+        },
+        onOpenLog = {
+            logText = TomaLog.dump(ctx).ifBlank { "(اللوج فاضي — نفّذ أمر الأول)" }
+            logOpen = true
+        },
+        onTestMotion = {
+            runCatching { ctx.startActivity(Intent(ctx, TestActivity::class.java)) }
+                .onFailure { lastResult = "مقدرتش أفتح شاشة الاختبار" }
+        },
+    )
 
     if (logOpen) {
         AlertDialog(
@@ -488,9 +340,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    TomaLog.share(ctx)
-                }) { Text("مشاركة") }
+                TextButton(onClick = { TomaLog.share(ctx) }) { Text("مشاركة") }
             },
             dismissButton = {
                 Row {
@@ -509,81 +359,6 @@ private fun SettingsScreen(onBack: () -> Unit) {
             }
         )
     }
-}
-
-@Composable
-private fun A11yCard() {
-    val ctx = LocalContext.current
-    val on = TomaAccessibilityService.isConnected()
-    Surface(
-        color = Card,
-        shape = RoundedCornerShape(20.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(10.dp)
-                        .background(if (on) Good else Bad, RoundedCornerShape(999.dp))
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (on) "خدمة الوصول شغالة" else "خدمة الوصول مقفولة",
-                    color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                if (on) "تومة تقدر تقرا الشاشة وتلمس بدالك."
-                else "من غيرها تومة مش هتقدر تشوف الشاشة ولا تدوس. فعّلها من إعدادات أندرويد.",
-                color = Soft, fontSize = 13.sp
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = {
-                    runCatching {
-                        ctx.startActivity(
-                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) { Text(if (on) "إعدادات الوصول" else "فعّل خدمة تومة", color = AccentDeep, fontWeight = FontWeight.Bold) }
-        }
-    }
-}
-
-@Composable
-private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        color = Card,
-        shape = RoundedCornerShape(20.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Line),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Spacer(Modifier.height(10.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun Field(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(label) },
-        singleLine = true,
-        shape = RoundedCornerShape(14.dp)
-    )
-    Spacer(Modifier.height(8.dp))
 }
 
 private fun time(ts: Long): String =
