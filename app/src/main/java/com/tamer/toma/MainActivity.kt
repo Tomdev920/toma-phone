@@ -17,6 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -56,12 +59,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // إيدج-تو-إيدج: الشاشة السودة بتمتد ورا شريط الحالة وشريط التنقل،
+        // والأيقونات بيضاء عشان تبان على السواد، والمحتوى بيتزحزح بعيد عن الكاميرا/الشريط.
+        runCatching {
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
+            val c = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            c.isAppearanceLightStatusBars = false
+            c.isAppearanceLightNavigationBars = false
+        }
         handlePermIntent(intent)
         setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    Surface(color = Bg, modifier = Modifier.fillMaxSize()) {
-                        TomaRoot()
+                    Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(Color.Black)
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
+                        ) {
+                            TomaRoot()
+                        }
                     }
                 }
             }
@@ -112,6 +131,22 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // الحالة بتتقرا كل مرة ترجع للتطبيق — مفيش طريقة نعرف بيها غير كده.
         a11yTick.value = a11yTick.value + 1
+        // الفقاعة العايمة بتختفي والتطبيق في المقدمة: فقاعة الشاشة الرئيسية هي اللي بتظهر
+        if (Prefs.bubbleOn(this)) {
+            TomaAccessibilityService.instance?.let {
+                runCatching { com.tamer.toma.access.BubbleController.hide(it) }
+            }
+        }
+    }
+
+    override fun onPause() {
+        // التطبيق راح ورا: الفقاعة العايمة بترجع زي ما كانت
+        if (Prefs.bubbleOn(this)) {
+            TomaAccessibilityService.instance?.let {
+                runCatching { com.tamer.toma.access.BubbleController.show(it) }
+            }
+        }
+        super.onPause()
     }
 }
 
@@ -265,8 +300,8 @@ private fun SettingsRoute(onBack: () -> Unit) {
             Prefs.setBubble(ctx, on)
             val svc = TomaAccessibilityService.instance
             if (svc != null) {
-                if (on) com.tamer.toma.access.BubbleController.show(svc)
-                else com.tamer.toma.access.BubbleController.hide(svc)
+                // وهي في المقدمة مش بنعرضها: بتظهر لوحدها لما التطبيق يروح ورا (onPause)
+                if (!on) com.tamer.toma.access.BubbleController.hide(svc)
             }
         },
         onListenToggle = { startListen() },
