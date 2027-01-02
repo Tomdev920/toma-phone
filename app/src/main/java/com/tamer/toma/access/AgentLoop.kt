@@ -388,6 +388,63 @@ object AgentLoop {
                 if (!s.clearText(cmd.index)) "مقدرتش أفرّغ خانة الكتابة" else null
             }
             "enter" -> if (!s.imeEnter()) "مفيش زرار إرسال أو بحث في الخانة" else null
+            "home" -> {
+                val before = s.currentPackage()
+                if (!s.goHome()) "زر الهوم فشل" else {
+                    delay(450)
+                    val ok = s.isLauncherForeground()
+                    TomaLog.line("NAV", "home", "before=$before | after=${s.currentPackage()} | ok=$ok")
+                    if (ok) null else "روحت للرئيسية بس اللي قدام لسه ${s.currentPackage()}"
+                }
+            }
+            "back" -> {
+                val beforePkg = s.currentPackage()
+                val beforeSerial = s.windowSerialNow()
+                val beforeFp = s.screenFingerprint()
+                if (!s.goBack()) "زر الرجوع فشل" else {
+                    delay(350)
+                    val afterPkg = s.currentPackage()
+                    val moved = afterPkg != beforePkg || s.windowSerialNow() != beforeSerial ||
+                        s.screenFingerprint() != beforeFp
+                    TomaLog.line(
+                        "NAV", "back",
+                        "pkg=$beforePkg→$afterPkg | serial=$beforeSerial→${s.windowSerialNow()} | moved=$moved"
+                    )
+                    if (moved) null else "الرجوع ماعملش أي تغيير على الشاشة"
+                }
+            }
+            "recents" -> {
+                if (!s.recents()) "زر التطبيقات الأخيرة فشل" else {
+                    delay(500)
+                    val pkg = s.currentPackage()
+                    val ok = pkg.contains("systemui", true) || pkg.contains("launcher", true)
+                    TomaLog.line("NAV", "recents", "after=$pkg | ok=$ok")
+                    if (ok) null else "فتحت الأخيرة بس اللي قدام $pkg"
+                }
+            }
+            "close_app" -> {
+                val target = cmd.text.trim().ifBlank { s.currentPackage() }
+                var backs = 0
+                var pkg = s.currentPackage()
+                while (backs < 4 && pkg == target) {
+                    if (!s.goBack()) break
+                    backs += 1
+                    delay(420)
+                    pkg = s.currentPackage()
+                }
+                var fallback = false
+                if (pkg == target) {
+                    fallback = true
+                    s.goHome()
+                    delay(600)
+                    pkg = s.currentPackage()
+                }
+                TomaLog.line(
+                    "NAV", "close_app",
+                    "target=$target | backs=$backs | home-fallback=$fallback | after=$pkg"
+                )
+                if (pkg == target) "مقدرتش أخرج من $target" else null
+            }
             "scroll" -> {
                 if (!s.scroll(cmd.args.firstOrNull() ?: "down")) "مقدرتش أعمل سكرول" else null
             }

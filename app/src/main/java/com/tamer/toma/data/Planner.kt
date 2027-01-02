@@ -487,9 +487,10 @@ object Planner {
         scroll <up|down>
         swipe <x1> <y1> <x2> <y2> [ملي ثانية]
         drag <x1> <y1> <x2> <y2> [ملي ثانية]
-        back
-        home
-        recents
+        back — رجوع خطوة
+        home — الشاشة الرئيسية
+        recents — التطبيقات الأخيرة
+        close_app <باكدج> — خروج من التطبيق (الافتراضي اللي قدامك)
         open_app <باكدج من القايمة>
         open_link <لينك كامل>
         alarm <ساعة> <دقيقة> <اسم>
