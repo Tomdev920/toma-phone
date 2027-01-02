@@ -363,6 +363,8 @@ object LiveSession {
     @Volatile private var claimRejectedThisTurn = false
     /** كام أداة ورا بعض في نفس الهدف — سقف للأوامر الطويلة. */
     @Volatile private var continueStreak = 0
+    /** أفعال اتأكدت في النوبة دي — ممنوع نسأل عليها تاني. */
+    private val confirmedThisTurn = HashSet<String>()
     /** set-of-mark: صورة مرقّمة إنقاذية. حد أقصى صورة كل ٣ خطوات، وممنوعة وقت الإعادة. */
     @Volatile private var lastShotStep = -99
     @Volatile private var stepCount = 0
@@ -371,6 +373,13 @@ object LiveSession {
     /** شاشات اتحلّت بالصورة: المرة الجاية الشجرة لوحدها تكفي. */
     private val solvedByImage = HashSet<String>()
     private val MAX_CONTINUE = 10
+
+    /** ادّعاءات الإرسال: محتاجة فعل إرسال ناجح فعلًا في نفس الهدف. */
+    private val SEND_CLAIM_WORDS = listOf("اتبعتت", "اتبعت", "بعتت", "أرسلت", "ارسلت", "sent", "i sent")
+
+    private fun sendClaimBacked(): Boolean =
+        com.tamer.toma.access.AgentLoop.lastRunOk &&
+            com.tamer.toma.access.AgentLoop.lastRunKind in setOf("enter", "sms", "tap")
 
     private val CLAIM_WORDS = listOf(
         "دورت", "بحثت", "فتحت", "دوست", "ضغطت", "قفلت", "قفلته", "بعتت", "بعت",
@@ -484,6 +493,13 @@ object LiveSession {
         // بعد أول رفض: مفيش كلام خالص لحد ما أداة تتنفّذ. إعادة الصياغة ممنوعة
         if (claimRejectedThisTurn && toolCallsThisTurn == 0) {
             TomaLog.line("CLAIM", "muted", "toolCalls=0 | ${t.take(40)}")
+            return
+        }
+        // ادّعاء إرسال من غير إرسال ناجح: بيترمي حتى لو أداة اتندهت في النوبة
+        val low = t.lowercase()
+        if (SEND_CLAIM_WORDS.any { low.contains(it) } && !sendClaimBacked()) {
+            claimRejectedThisTurn = true
+            TomaLog.line("CLAIM", "rejected-send", "kind=${com.tamer.toma.access.AgentLoop.lastRunKind} | ok=${com.tamer.toma.access.AgentLoop.lastRunOk} | ${t.take(50)}")
             return
         }
         if (toolCallsThisTurn == 0 && looksLikeClaim(t)) {
@@ -1865,6 +1881,7 @@ object LiveSession {
                 toolCallsThisTurn = 0
                 claimRejectedThisTurn = false
                 continueStreak = 0
+                confirmedThisTurn.clear()
                 val heardThisTurn = turnHeard
                 turnHeard = ""
                 energySeen = false
@@ -1998,7 +2015,7 @@ object LiveSession {
                     }
                     return
                 }
-                if (danger != null && !LiveSession.confirmed) {
+                if (danger != null && !LiveSession.confirmed && danger !in LiveSession.confirmedThisTurn) {
                     LiveSession.pendingVerb = danger
                     LiveSession.pendingLines = allLines
                     LiveSession.pendingAt = SystemClock.elapsedRealtime()
@@ -2018,7 +2035,12 @@ object LiveSession {
                 if (danger != null && LiveSession.confirmed) {
                     TomaLog.line("GATE", "confirmed", danger)
                     LiveSession.confirmed = false
+                    LiveSession.confirmedThisTurn.add(danger)
                     LiveSession.pendingVerb = ""
+                }
+                // نفس الفعل اتأكد في النوبة دي: بينفّذ من غير سؤال تاني
+                if (danger != null && danger in LiveSession.confirmedThisTurn && !LiveSession.confirmed) {
+                    TomaLog.line("GATE", "confirmed-once", danger)
                 }
                 LiveSession.actionMode = true
                 LiveSession.flushOut()
