@@ -295,9 +295,31 @@ class TomaAccessibilityService : AccessibilityService() {
      * كتابة في الخانة المختارة بس. index = -1 يعني اللي عليها المؤشر.
      * مفيش رجوع لأول خانة في الشاشة: لو العنصر مش خانة، بنرجّع خطأ.
      */
+    /** نص العنصر شبه مكان كتابة (placeholder) رغم إن أندرويد مش معرّفه editable. */
+    private fun looksLikeInputHint(label: String): Boolean {
+        val t = label.trim().lowercase()
+        if (t.isEmpty()) return false
+        return listOf(
+            "مراسلة", "ارسل رسالة", "أرسل رسالة", "اكتب", "رسالة", "بحث", "ابحث",
+            "تعليق", "اكتب تعليق", "message", "search", "comment", "reply", "رد"
+        ).any { t.contains(it) }
+    }
+
     fun typeInto(index: Int, text: String): Boolean {
         val started = System.currentTimeMillis()
-        val target = resolveField(index)
+        var target = resolveField(index)
+        // خانة حقيقية بس أندرويد مش معرّفها editable (زي «مراسلة...» في Honista):
+        // بندوس عليها تركيز الأول وبعدين نكتب — مش نرفض
+        if (target == null && index >= 0) {
+            val el = lastElements.getOrNull(index)
+            val label = el?.let { "${it.text} ${it.desc} ${it.hint}" }.orEmpty()
+            if (el != null && looksLikeInputHint(label)) {
+                TomaLog.line("TYPE", "focus-first", "index=$index | ${label.trim().take(24)}")
+                tapAt(el.bounds.centerX().toFloat(), el.bounds.centerY().toFloat())
+                Thread.sleep(320)
+                target = resolveField(-1)
+            }
+        }
         if (target == null) {
             TomaLog.line("TYPE", "no-field", "index=$index | ${System.currentTimeMillis() - started}ms")
             return false
