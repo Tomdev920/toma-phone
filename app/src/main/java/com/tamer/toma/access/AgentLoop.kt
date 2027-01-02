@@ -373,7 +373,13 @@ object AgentLoop {
             "tap" -> {
                 val el = elements.getOrNull(cmd.index) ?: return "العنصر ${cmd.index} مش موجود على الشاشة"
                 // مش بندوس على صورة لو فيه اسم: بنختار الاسم/الصف، ونتأكد بعد الدوس
-                TapLearn.tap(ctx, s, elements, cmd.index, cmd.label.ifBlank { el.label })
+                val before = s.gestureCount
+                val err = TapLearn.tap(ctx, s, elements, cmd.index, cmd.label.ifBlank { el.label })
+                // دوسة من غير جستشر = مافيش دوسة. عمرها ما تتقال «تم»
+                if (err == null && s.gestureCount == before) {
+                    TomaLog.line("ACT", "tap-noop", "index=${cmd.index} | ${cmd.label.take(24)}")
+                    "مقدرتش أدوس على «${cmd.label.ifBlank { el.label }}» — مافيش دوسة اتنفّذت"
+                } else err
             }
             "long_press" -> {
                 val el = elements.getOrNull(cmd.index) ?: return "العنصر ${cmd.index} مش موجود على الشاشة"
