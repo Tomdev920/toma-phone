@@ -345,6 +345,39 @@ object LiveSession {
     /** كتبنا PANEL | silent في الجلسة دي؟ عشان اللوج ما يتكررش كل تِك. */
     @Volatile private var silentLogged = false
 
+    // ---------- نص أولًا (أسرع) ----------
+
+    /** الرد بييجي نص. الصوت بيتقال محليًا (TTS) بس لما الشاشة مقفولة أو التطبيق مش قدام. */
+    @Volatile private var textOut = true
+
+    /** الجلسة الحالية نص ولا صوت — بيتسجّل في اللوج. */
+    @Volatile private var lastSpokenText = ""
+
+    /** الشاشة مقفولة أو التطبيق مش قدام: الوقت اللي لازم يسمع فيه. */
+    private fun shouldSpeak(): Boolean {
+        val ctx = appCtx ?: return false
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val screenOn = runCatching { pm?.isInteractive ?: true }.getOrDefault(true)
+        if (!screenOn) return true
+        val fg = runCatching { com.tamer.toma.access.TomaAccessibilityService.instance?.currentPackage() }
+            .getOrNull().orEmpty()
+        return fg.isNotEmpty() && fg != ctx.packageName
+    }
+
+    /** رد الموديل النصي: بيظهر في الفقاعة، وبيتقال بس لو لازم يسمعه. */
+    private fun onModelText(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        com.tamer.toma.voice.VoiceRunner.setSayText(t.take(400))
+        if (shouldSpeak() && t != lastSpokenText) {
+            lastSpokenText = t
+            TomaLog.line("LIVE", "text-speak", "screen-off/background | ${t.take(40)}")
+            runCatching { com.tamer.toma.voice.VoiceController.speak(t) }
+        } else {
+            TomaLog.line("LIVE", "text-out", t.take(60))
+        }
+    }
+
     // ---------- pre-open: الجلسة بتفتح قبل ما يدوس ----------
 
     /** إمتى بدأ الـprewarm (elapsedRealtime) — للّوج. */
@@ -366,6 +399,10 @@ object LiveSession {
         TomaLog.line("LIVE", "model", "$model | ${candIndex + 1}/${candidates.size}")
 
         appCtx = app
+        // نص أولًا. الصوت (بصوت تومة الطبيعي) بس لو الشاشة مقفولة أو التطبيق مش قدام
+        // وقت الفتح — زي لما يتكلم وهو الموبايل في جيبه.
+        textOut = !shouldSpeak()
+        TomaLog.line("LIVE", "output-mode", if (textOut) "text" else "audio")
         active.set(true)
         startedAt = SystemClock.elapsedRealtime()
         lastActivity = startedAt
@@ -1339,7 +1376,7 @@ object LiveSession {
                 )
                 .put("language_code", "ar-EG")
             val gc = JSONObject()
-                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put("responseModalities", JSONArray().put(if (LiveSession.textOut) "TEXT" else "AUDIO"))
                 .put("speechConfig", speech)
                 // MINIMAL: مفيش تفكير قبل التنفيذ — الرد يبقى أسرع
                 .put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
@@ -1443,7 +1480,13 @@ object LiveSession {
                         // مفيش setupComplete: جلسة جديدة بنفس الإعداد الكامل، مرة واحدة
                         if (LiveSession.freshTried.compareAndSet(false, true)) {
                             LiveSession.resumeHandle = ""
-                            TomaLog.line("LIVE", "setup-fallback", "fresh | مفيش setupComplete")
+                            // وضع النص ممكن يكون مرفوض من الموديل — نرجع للصوت بدل ما نقع
+                            if (LiveSession.textOut) {
+                                LiveSession.textOut = false
+                                TomaLog.line("LIVE", "setup-fallback", "text→audio | مفيش setupComplete")
+                            } else {
+                                TomaLog.line("LIVE", "setup-fallback", "fresh | مفيش setupComplete")
+                            }
                             LiveSession.appCtx?.let { LiveSession.reopen(it) }
                         }
                     }
@@ -1630,6 +1673,9 @@ object LiveSession {
             if (parts != null) {
                 for (i in 0 until parts.length()) {
                     val p = parts.optJSONObject(i) ?: continue
+                    // نص من الموديل (وضع TEXT): للفقاعة، وبيتقال محليًا لو الشاشة مقفولة
+                    val txt = p.optString("text").orEmpty()
+                    if (txt.isNotBlank()) LiveSession.onModelText(txt)
                     val inline = p.optJSONObject("inlineData") ?: continue
                     val b64 = inline.optString("data")
                     if (b64.isNotEmpty()) {
