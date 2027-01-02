@@ -8,41 +8,33 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tamer.toma.data.TomaLog
-import kotlin.math.roundToInt
 
 /**
  * السلايدر الفخم المشترك: تراك غامق وكبسولة بيضا بتتزحلق بسبرينج لمكان الاختيار.
  *
- * مفيش أي حساب اتجاه هنا خالص: كل خانة بتقول مكانها وعرضها المقاسين فعليًا
- * (positionInRoot ناقص أصل التراك)، والكبسولة بتتحط على المستطيل المقاس للخانة المختارة.
- * فالنتيجة صح على أول فريم ومن غير أنيميشن، وصح بعد أي تغيير لغة بيغيّر عرض النصوص،
- * ومستحيل تتقلب لأن مفيش (n-1-i) ولا ضرب في maxWidth ولا اعتماد على LayoutDirection.
+ * مفيش CompositionLocalProvider هنا خالص. التراك RTL زي الصف بتاع النصوص،
+ * فالـBox بيحط الكبسولة عند بداية RTL (اليمين). عشان كده الكبسولة بتتحرك **بالسالب**
+ * بـabsoluteOffset: العنصر ٠ عند اليمين، وكل عنصر بعده بيدفع الكبسولة خانة لليسار.
+ * (ده كان سبب العيب: الأساس كان اليمين والكود كان بيزوّد offset موجب فوقه.)
  */
 @Composable
 fun TomaSegmented(
@@ -58,34 +50,28 @@ fun TomaSegmented(
 ) {
     val n = options.size.coerceAtLeast(1)
     val index = selected.coerceIn(0, n - 1)
-    val slotRects = remember { mutableStateMapOf<Int, Rect>() }
-    var trackOrigin = remember { Offset.Zero }
-    val density = LocalDensity.current
+    val slide by animateFloatAsState(
+        targetValue = index.toFloat(),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+        label = "segmented"
+    )
 
-    val rect = slotRects[index] ?: Rect.Zero
-    val left by animateFloatAsState(rect.left, spring(0.85f, Spring.StiffnessMediumLow), label = "segLeft")
-    val top by animateFloatAsState(rect.top, spring(0.85f, Spring.StiffnessMediumLow), label = "segTop")
-    val width by animateFloatAsState(rect.width, spring(0.85f, Spring.StiffnessMediumLow), label = "segW")
-    val height by animateFloatAsState(rect.height, spring(0.85f, Spring.StiffnessMediumLow), label = "segH")
-
-    Box(
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(50))
             .background(track)
             .padding(6.dp)
-            .onGloballyPositioned { trackOrigin = it.positionInRoot() }
     ) {
-        if (rect.width > 0f) {
-            Box(
-                Modifier
-                    .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
-                    .width(with(density) { width.toDp() })
-                    .height(with(density) { height.toDp() })
-                    .clip(RoundedCornerShape(50))
-                    .background(capsule)
-            )
-        }
+        val slotWidth = maxWidth / n
+        Box(
+            Modifier
+                .absoluteOffset(x = -(slotWidth * slide))
+                .width(slotWidth)
+                .height(46.dp)
+                .clip(RoundedCornerShape(50))
+                .background(capsule)
+        )
         Row(Modifier.fillMaxWidth()) {
             options.forEachIndexed { i, label ->
                 SegmentItem(
@@ -94,27 +80,7 @@ fun TomaSegmented(
                     fontFamily = fontFamily,
                     labelOn = labelOn,
                     labelOff = labelOff,
-                    modifier = Modifier
-                        .weight(1f)
-                        .onGloballyPositioned { coords ->
-                            val o = coords.positionInRoot()
-                            val r = Rect(
-                                (o.x - trackOrigin.x),
-                                (o.y - trackOrigin.y),
-                                (o.x - trackOrigin.x) + coords.size.width,
-                                (o.y - trackOrigin.y) + coords.size.height
-                            )
-                            if (slotRects[i] != r) {
-                                slotRects[i] = r
-                                if (i == index) {
-                                    TomaLog.line(
-                                        "SEG", "rect",
-                                        "n=$n | sel=$index | l=${r.left.roundToInt()} " +
-                                            "| w=${r.width.roundToInt()} | h=${r.height.roundToInt()}"
-                                    )
-                                }
-                            }
-                        }
+                    modifier = Modifier.weight(1f)
                 ) { onSelect(i) }
             }
         }
