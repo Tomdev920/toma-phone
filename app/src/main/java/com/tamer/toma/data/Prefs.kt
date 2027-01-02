@@ -45,5 +45,13 @@ object Prefs {
     fun setBubblePos(ctx: Context, x: Int, y: Int) =
         p(ctx).edit().putInt("bubble_x", x).putInt("bubble_y", y).apply()
 
+    /** صوت الجلسة: اسم صوت Gemini الحقيقي. الافتراضي Leda زي ما كان. */
+    fun voice(ctx: Context): String = p(ctx).getString("voice", "Leda") ?: "Leda"
+    fun setVoice(ctx: Context, name: String) = p(ctx).edit().putString("voice", name).apply()
+
+    /** لغة الواجهة: "ar" أو "en". الافتراضي عربي. */
+    fun language(ctx: Context): String = p(ctx).getString("lang", "ar") ?: "ar"
+    fun setLanguage(ctx: Context, code: String) = p(ctx).edit().putString("lang", code).apply()
+
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 }

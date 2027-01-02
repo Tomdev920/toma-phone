@@ -66,6 +66,16 @@ private val Bad = Color(0xFFB3261E)
 
 class MainActivity : ComponentActivity() {
 
+    /** لغة الواجهة من الإعدادات: عربي افتراضي، وإنجليزي لو اختارها. */
+    override fun attachBaseContext(newBase: Context) {
+        val code = Prefs.language(newBase)
+        val locale = Locale(code)
+        val cfg = android.content.res.Configuration(newBase.resources.configuration)
+        cfg.setLocale(locale)
+        cfg.setLayoutDirection(locale)
+        super.attachBaseContext(newBase.createConfigurationContext(cfg))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // إيدج-تو-إيدج: الشاشة السودة بتمتد ورا شريط الحالة وشريط التنقل،
@@ -313,8 +323,13 @@ private fun SettingsRoute(onBack: () -> Unit) {
     var logText by remember { mutableStateOf("") }
 
     // تصميم بس (مش بيتخزن ومش بيغيّر حاجة): اللغة والصوت ويرد على النداء
-    var language by remember { mutableStateOf(0) }
-    var voiceTone by remember { mutableStateOf(0) }
+    var language by remember { mutableStateOf(if (Prefs.language(ctx) == "en") 1 else 0) }
+    var voiceTone by remember {
+        mutableStateOf(
+            com.tamer.toma.ui.TOMA_VOICES
+                .indexOfFirst { it.name == Prefs.voice(ctx) }.coerceAtLeast(0)
+        )
+    }
     var wakeAnswer by remember { mutableStateOf(0) }
 
     val a11yOn = remember(tick) { TomaAccessibilityService.isConnected() }
@@ -354,8 +369,16 @@ private fun SettingsRoute(onBack: () -> Unit) {
         language = language,
         onControlMode = { Prefs.setContinuous(ctx, it == 0) },
         onWakeAnswer = { wakeAnswer = it },
-        onVoiceTone = { voiceTone = it },
-        onLanguage = { language = it },
+        onVoiceTone = {
+            voiceTone = it
+            Prefs.setVoice(ctx, com.tamer.toma.ui.TOMA_VOICES[it.coerceIn(0, 3)].name)
+        },
+        onLanguage = {
+            language = it
+            Prefs.setLanguage(ctx, if (it == 0) "ar" else "en")
+            // بيتطبق فورًا: إعادة إنشاء الشاشة باللغة الجديدة من غير ما التطبيق يتقفل
+            (ctx as? android.app.Activity)?.recreate()
+        },
         onSwapModel = { TomaLog.line("UI", "model-swap", "تصميم بس — مفيش تبديل موديل") },
         accessibilityHint = if (a11yOn) "تومة تقدر تقرا الشاشة وتلمس بدالك."
         else "من غيرها تومة مش هتقدر تشوف الشاشة ولا تدوس. فعّلها من إعدادات أندرويد.",

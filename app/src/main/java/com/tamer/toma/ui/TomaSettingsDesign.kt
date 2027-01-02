@@ -16,8 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,16 +50,16 @@ data class TomaCommandRow(val title: String, val meta: String, val ok: Boolean)
  * الأصوات الأربعة: كل نغمة باسم شخصية Gemini ووصفها.
  * ترتيب النغمات بتاعه: عميق، ثابت، واثق، خفيف. عرض بس — مفيش تشغيل ولا تغيير للجلسة.
  */
-data class TomaVoice(val tone: String, val name: String, val hint: String)
+data class TomaVoice(val toneRes: Int, val name: String, val hintRes: Int)
 
 val TOMA_VOICES = listOf(
-    TomaVoice("عميق", "Charon", "صوت راجل غميق"),
-    TomaVoice("ثابت", "Kore", "حازم وواضح"),
-    TomaVoice("واثق", "Sulafat", "دافي ومطمّن"),
-    TomaVoice("خفيف", "Leda", "شبابي وودود"),
+    TomaVoice(R.string.tone_deep, "Charon", R.string.hint_deep),
+    TomaVoice(R.string.tone_steady, "Kore", R.string.hint_steady),
+    TomaVoice(R.string.tone_confident, "Sulafat", R.string.hint_confident),
+    TomaVoice(R.string.tone_light, "Leda", R.string.hint_light),
 )
 
-val TOMA_LANGUAGES = listOf("العربية", "English")
+val TOMA_LANGUAGE_RES = listOf(R.string.lang_ar, R.string.lang_en)
 
 @Composable
 fun TomaSettingsScreen(
@@ -110,11 +113,11 @@ fun TomaSettingsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                TabWord("شخصيتها", tab == 0) { tab = 0 }
-                TabWord("صلاحياتها", tab == 1) { tab = 1 }
+                TabWord(stringResource(R.string.tab_personality), tab == 0) { tab = 0 }
+                TabWord(stringResource(R.string.tab_permissions), tab == 1) { tab = 1 }
             }
             Text(
-                "رجوع", color = TomaSettingsTokens.Soft, fontSize = 15.sp,
+                stringResource(R.string.set_back), color = TomaSettingsTokens.Soft, fontSize = 15.sp,
                 fontFamily = TomaSettingsTokens.Body,
                 modifier = Modifier.clickable { onBack() }
             )
@@ -122,7 +125,7 @@ fun TomaSettingsScreen(
 
         if (tab == 0) {
             // العقل
-            SegmentBlock("العقل") {
+            SegmentBlock(stringResource(R.string.sec_mind)) {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
                         .background(TomaSettingsTokens.Bar)
@@ -140,15 +143,18 @@ fun TomaSettingsScreen(
                             .clickable { onSwapModel() }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
-                        Text("بدّله", color = Color.White, fontSize = 14.sp,
+                        Text(stringResource(R.string.mind_swap), color = Color.White, fontSize = 14.sp,
                             fontFamily = TomaSettingsTokens.Body)
                     }
                 }
             }
             // التحكم
-            SegmentBlock("التحكم") {
+            SegmentBlock(stringResource(R.string.sec_control)) {
                 TomaSegmented(
-                    options = HomeMath.MODE_LABELS,
+                    options = listOf(
+                        stringResource(R.string.mode_full),
+                        stringResource(R.string.mode_ask)
+                    ),
                     selected = controlMode,
                     onSelect = onControlMode,
                     fontFamily = TomaSettingsTokens.Body,
@@ -156,9 +162,9 @@ fun TomaSettingsScreen(
                 )
             }
             // يرد على النداء
-            SegmentBlock("يرد على النداء") {
+            SegmentBlock(stringResource(R.string.sec_wake)) {
                 TomaSegmented(
-                    options = listOf("بصوتي", "بأي صوت", "لا"),
+                    options = listOf(stringResource(R.string.wake_mine), stringResource(R.string.wake_any), stringResource(R.string.wake_no)),
                     selected = wakeAnswer,
                     onSelect = onWakeAnswer,
                     fontFamily = TomaSettingsTokens.Body,
@@ -166,9 +172,9 @@ fun TomaSettingsScreen(
                 )
             }
             // الصوت
-            SegmentBlock("الصوت") {
+            SegmentBlock(stringResource(R.string.sec_voice)) {
                 TomaSegmented(
-                    options = TOMA_VOICES.map { it.tone },
+                    options = TOMA_VOICES.map { stringResource(it.toneRes) },
                     selected = voiceTone,
                     onSelect = onVoiceTone,
                     fontFamily = TomaSettingsTokens.Body,
@@ -176,30 +182,30 @@ fun TomaSettingsScreen(
                 )
                 val v = TOMA_VOICES[voiceTone.coerceIn(0, TOMA_VOICES.size - 1)]
                 Text(
-                    "${v.name} — ${v.hint}",
+                    "${v.name} — ${stringResource(v.hintRes)}",
                     color = TomaSettingsTokens.Soft, fontSize = 13.sp,
                     fontFamily = TomaSettingsTokens.Body
                 )
             }
             // الفقاعة العايمة
-            SegmentBlock("الفقاعة العايمة") {
+            SegmentBlock(stringResource(R.string.sec_bubble)) {
                 TomaSegmented(
-                    options = listOf("شغالة", "مقفولة"),
+                    options = listOf(stringResource(R.string.bubble_on), stringResource(R.string.bubble_off)),
                     selected = if (bubbleOn) 0 else 1,
                     onSelect = { onBubbleToggle(it == 0) },
                     fontFamily = TomaSettingsTokens.Body,
                     track = TomaSettingsTokens.Bar
                 )
                 Text(
-                    "لمسة واحدة ويسمعك.",
+                    stringResource(R.string.bubble_hint),
                     color = TomaSettingsTokens.Soft, fontSize = 13.sp,
                     fontFamily = TomaSettingsTokens.Body
                 )
             }
             // اللغة آخر واحد
-            SegmentBlock("اللغة") {
+            SegmentBlock(stringResource(R.string.sec_language)) {
                 TomaSegmented(
-                    options = TOMA_LANGUAGES,
+                    options = TOMA_LANGUAGE_RES.map { stringResource(it) },
                     selected = language,
                     onSelect = onLanguage,
                     fontFamily = TomaSettingsTokens.Body,
@@ -209,56 +215,56 @@ fun TomaSettingsScreen(
         } else {
             // صلاحياتها: قائمة هادية، عنوان ووصف وزر نصي عنبري
             PermissionRow(
-                "خدمة الوصول",
-                if (accessibilityOn) "شغالة، بتقرا الشاشة وتلمس بدالك"
-                else accessibilityHint.ifBlank { "واقفة، شغّلها عشان تتحكم" },
-                "الإعدادات", onAccessibilitySettings
+                stringResource(R.string.perm_access),
+                if (accessibilityOn) stringResource(R.string.perm_access_on)
+                else accessibilityHint.ifBlank { stringResource(R.string.perm_access_off) },
+                stringResource(R.string.act_open_access), onAccessibilitySettings
             )
             PermissionRow(
-                "المفتاح",
-                if (keySaved) "محفوظ مشفّر على الجهاز"
-                else "لسه ما اتحفظش مفتاح",
-                "غيّره"
+                stringResource(R.string.perm_key),
+                if (keySaved) stringResource(R.string.key_saved)
+                else stringResource(R.string.key_missing),
+                stringResource(R.string.act_change)
             ) { onChangeKey(newKey) }
-            Field(newKey, "مفتاح جديد (لو عايز تغيّره)") { newKey = it; onKeyEdit(it) }
+            Field(newKey, stringResource(R.string.key_hint)) { newKey = it; onKeyEdit(it) }
             PermissionRow(
-                "فحص المفتاح",
+                stringResource(R.string.perm_check),
                 "الموديل: $modelLabel — بيتحدد أول أمر",
-                "افحص", onCheckKey
+                stringResource(R.string.act_check), onCheckKey
             )
             PermissionRow(
-                "قولها تعمل إيه",
-                if (listening) "بسمع... دوس توقف"
-                else "دوس واتكلم، أو اكتب الأمر تحت",
-                if (listening) "توقف" else "اسمع",
+                stringResource(R.string.perm_say),
+                if (listening) stringResource(R.string.say_listening)
+                else stringResource(R.string.say_idle),
+                if (listening) stringResource(R.string.act_stop) else stringResource(R.string.act_listen),
                 onListenToggle
             )
             if (heard.isNotEmpty()) Text(
-                "سمعت: «$heard»",
+                stringResource(R.string.heard, heard),
                 color = TomaSettingsTokens.Soft, fontSize = 14.sp,
                 fontFamily = TomaSettingsTokens.Body
             )
             PermissionRow(
-                "اختبار المايك", "اتأكد إن صوتك واصل",
-                if (selfTestBusy) "بسجّل…" else "اختبر", onTestMic
+                stringResource(R.string.perm_mic), stringResource(R.string.mic_desc),
+                if (selfTestBusy) stringResource(R.string.mic_recording) else stringResource(R.string.act_test), onTestMic
             )
             if (selfTestReady) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f)) { SmallButton("اسمّعه", onPlaySelfTest) }
-                    Box(Modifier.weight(1f)) { SmallButton("ابعته", onShareSelfTest) }
+                    Box(Modifier.weight(1f)) { SmallButton(stringResource(R.string.act_play), onPlaySelfTest) }
+                    Box(Modifier.weight(1f)) { SmallButton(stringResource(R.string.act_share), onShareSelfTest) }
                 }
             }
-            Field(command, "مثال: افتح يوتيوب واعمل سكرول تحت") {
+            Field(command, stringResource(R.string.cmd_hint)) {
                 command = it
             }
             PermissionRow(
-                "تنفيذ أمر مكتوب", "نفس اللي بتقوله بصوتك",
-                "نفّذ"
+                stringResource(R.string.perm_run), stringResource(R.string.run_desc),
+                stringResource(R.string.act_run)
             ) { if (onRunCommand(command)) command = "" }
             PermissionRow(
-                "آخر الأوامر",
+                stringResource(R.string.perm_last),
                 lastResult.ifBlank {
-                    if (commands.isEmpty()) "لسه مفيش أوامر."
+                    if (commands.isEmpty()) stringResource(R.string.last_empty)
                     else "${commands.first().title} — ${commands.first().meta}"
                 },
                 null, null
@@ -277,12 +283,12 @@ fun TomaSettingsScreen(
                 }
             }
             PermissionRow(
-                "لوج التطوير", "مؤقت، لتشخيص المشاكل",
-                "افتح", onOpenLog
+                stringResource(R.string.perm_log), stringResource(R.string.log_desc),
+                stringResource(R.string.act_open_log), onOpenLog
             )
             PermissionRow(
-                "اختبار الحركة", "جرّب حركة الفقاعة",
-                "جرّب", onTestMotion
+                stringResource(R.string.perm_motion), stringResource(R.string.motion_desc),
+                stringResource(R.string.act_try), onTestMotion
             )
         }
     }

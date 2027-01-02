@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -61,14 +62,10 @@ object TomaDesign {
     )
 }
 
-/** أمثلة قصيرة بالعامية المصرية لحاجات تومة بتعملها فعلًا بأدواتها الحالية. عرض بس، مش زراير. */
-private val SUGGESTIONS = listOf(
-    "نبّهني بكرة الساعة سبعة",
-    "افتح يوتيوب",
-    "كلّم أحمد",
-    "ابعت رسالة لأمي إني جاي",
-    "اعمل سكرول تحت",
-    "دوس على زرار الإرسال",
+/** أمثلة قصيرة لحاجات تومة بتعملها فعلًا بأدواتها الحالية. عرض بس، مش زراير. */
+private val SUGGESTION_RES = listOf(
+    R.string.sug_1, R.string.sug_2, R.string.sug_3,
+    R.string.sug_4, R.string.sug_5, R.string.sug_6,
 )
 
 @Composable
@@ -88,9 +85,9 @@ fun TomaHomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Text("تومة", color = TomaDesign.Ink, fontSize = 26.sp,
+            Text(stringResource(R.string.app_name), color = TomaDesign.Ink, fontSize = 26.sp,
                 fontFamily = TomaDesign.Wordmark, fontWeight = FontWeight(800))
-            Text("الإعدادات", color = TomaDesign.Soft, fontSize = 15.sp,
+            Text(stringResource(R.string.home_settings), color = TomaDesign.Soft, fontSize = 15.sp,
                 fontFamily = TomaDesign.Body,
                 modifier = Modifier.clickable { onSettings() })
         }
@@ -103,7 +100,7 @@ fun TomaHomeScreen(
             HeroBubble(mood, amp, onBubbleTap, onBubbleCenter, onLeave)
         }
         Spacer(Modifier.height(28.dp))
-        Text("قل مثلًا", color = TomaDesign.Soft, fontSize = 14.sp,
+        Text(stringResource(R.string.home_hint), color = TomaDesign.Soft, fontSize = 14.sp,
             fontFamily = TomaDesign.Body)
         SuggestionLine()
         Spacer(Modifier.weight(1f))
@@ -183,11 +180,12 @@ private fun HeroBubble(
 /** اقتراح واحد كل شوية، والحالي بيطلع لفوق والجديد بيطلع من تحت مكانه. */
 @Composable
 private fun SuggestionLine() {
-    var index by remember { mutableIntStateOf(Random.nextInt(SUGGESTIONS.size)) }
+    val suggestions = SUGGESTION_RES.map { stringResource(it) }
+    var index by remember { mutableIntStateOf(Random.nextInt(SUGGESTION_RES.size)) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(4500)
-            index = (index + 1) % SUGGESTIONS.size
+            index = (index + 1) % SUGGESTION_RES.size
         }
     }
     Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.Center) {
@@ -202,7 +200,7 @@ private fun SuggestionLine() {
             label = "suggestion"
         ) { i ->
             Text(
-                SUGGESTIONS[i], color = TomaDesign.Ink, fontSize = 20.sp,
+                suggestions[i], color = TomaDesign.Ink, fontSize = 20.sp,
                 fontFamily = TomaDesign.Body, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -214,7 +212,10 @@ private fun SuggestionLine() {
 @Composable
 private fun ModeBar(fullControl: Boolean, onChange: (Boolean) -> Unit) {
     TomaSegmented(
-        options = HomeMath.MODE_LABELS,
+        options = listOf(
+            stringResource(R.string.mode_full),
+            stringResource(R.string.mode_ask)
+        ),
         selected = HomeMath.modeSlot(fullControl),
         onSelect = { onChange(it == 0) },
         fontFamily = TomaDesign.Body

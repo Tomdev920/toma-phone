@@ -1153,7 +1153,11 @@ object LiveSession {
                     "voice_config",
                     JSONObject().put(
                         "prebuilt_voice_config",
-                        JSONObject().put("voice_name", "Leda")
+                        // صوت الجلسة من الإعداد (Charon / Kore / Sulafat / Leda) — الافتراضي Leda
+                        JSONObject().put(
+                            "voice_name",
+                            LiveSession.appCtx?.let { com.tamer.toma.data.Prefs.voice(it) } ?: "Leda"
+                        )
                     )
                 )
                 .put("language_code", "ar-EG")

@@ -8,12 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -24,6 +24,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
@@ -54,8 +60,10 @@ fun TomaSegmented(
 ) {
     val n = options.size.coerceAtLeast(1)
     val index = selected.coerceIn(0, n - 1)
-    // العنصر الأول (٠) على اليمين في RTL → خانته الأخيرة في إحداثيات LTR
-    val slot = (n - 1 - index).toFloat()
+    // العنصر الأول (٠) على اليمين في RTL وعلى الشمال في LTR.
+    // الكبسولة بتتحسب بإحداثيات LTR (٠ = شمال)، فالخانة = (آخر − الاختيار) في RTL، والاختيار في LTR.
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val slot = (if (rtl) (n - 1 - index) else index).toFloat()
     val slide by animateFloatAsState(
         targetValue = slot,
         animationSpec = spring(
@@ -64,24 +72,31 @@ fun TomaSegmented(
         ),
         label = "segmented"
     )
+    // العرض والموضع بيتقاسوا من عرض التراك بالبكسل: مفيش ضرب نسبة متحركة في عرض،
+    // ومفيش اعتماد على maxWidth — فالكبسولة صح من أول رسم حتى قبل أي أنيميشن.
+    var trackPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
 
-    BoxWithConstraints(
+    Box(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(50))
             .background(track)
             .padding(6.dp)
+            .onSizeChanged { trackPx = it.width }
     ) {
-        val slotWidth = maxWidth / n
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Box(
-                Modifier
-                    .offset(x = slotWidth * slide)
-                    .width(slotWidth)
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(capsule)
-            )
+        val cell = trackPx / n
+        if (cell > 0) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(
+                    Modifier
+                        .offset { IntOffset((cell * slide).roundToInt(), 0) }
+                        .width(with(density) { cell.toDp() })
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(capsule)
+                )
+            }
         }
         Row(Modifier.fillMaxWidth()) {
             options.forEachIndexed { i, label ->
