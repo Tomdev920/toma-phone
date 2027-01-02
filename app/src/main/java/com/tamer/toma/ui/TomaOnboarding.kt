@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -56,6 +57,9 @@ fun TomaOnboardingScreen(
     var step by remember { mutableStateOf(OnboardingStep.Welcome) }
     var key by remember { mutableStateOf("") }
     var keyError by remember { mutableStateOf(false) }
+    // المفتاح مش بيتعرض كامل أبدًا: أول كام حرف بس وعدد الحروف
+    var pastedHint by remember { mutableStateOf<String?>(null) }
+    val clipboard = LocalClipboardManager.current
 
     // الصلاحيات إجبارية: أول ما تتفعل تنتقل للخطوة اللي بعدها
     LaunchedEffect(micGranted) {
@@ -145,6 +149,40 @@ fun TomaOnboardingScreen(
                         unfocusedContainerColor = TomaOnboardingTokens.Bar
                     )
                 )
+                // لصق بضغطة واحدة بدل كتابة المفتاح الطويل على الكيبورد
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        pastedHint ?: "الصق المفتاح بدل ما تكتبه",
+                        color = TomaOnboardingTokens.Soft, fontSize = 12.sp,
+                        fontFamily = TomaSettingsTokens.Body
+                    )
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50))
+                            .background(TomaOnboardingTokens.Bar)
+                            .clickable {
+                                val clip = runCatching {
+                                    clipboard.getText()?.text.orEmpty().trim()
+                                }.getOrDefault("")
+                                if (clip.isEmpty()) {
+                                    pastedHint = "الحافظة فاضية"
+                                } else {
+                                    key = clip
+                                    keyError = false
+                                    pastedHint = "لصقت: ${clip.take(6)}… (${clip.length} حرف)"
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            "الصق", color = TomaOnboardingTokens.Ink, fontSize = 13.sp,
+                            fontWeight = FontWeight(700), fontFamily = TomaSettingsTokens.Body
+                        )
+                    }
+                }
                 if (keyError) Text(
                     "لازم تحط المفتاح عشان نكمل",
                     color = TomaOnboardingTokens.Bad, fontSize = 13.sp
