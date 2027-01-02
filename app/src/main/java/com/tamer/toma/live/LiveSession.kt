@@ -412,6 +412,12 @@ object LiveSession {
         // وضع صامت (افتراضي): الصوت بيتولد بس مش بيتشغّل، والنص من الترانسكريبت
         silentOut = com.tamer.toma.data.Prefs.silent(app)
         TomaLog.line("LIVE", "output-mode", if (silentOut) "silent" else "voice")
+        // عدد التطبيقات في الفهرس مع كل جلسة — السؤال «الفهرس كام» بيتجاوب من اللوج مباشرة
+        runCatching {
+            val n = com.tamer.toma.data.AppIndex.cached(app).size
+            TomaLog.line("APPS", "index", "count=$n")
+            if (n == 0) com.tamer.toma.data.AppIndex.refreshAsync(app)
+        }
         active.set(true)
         startedAt = SystemClock.elapsedRealtime()
         lastActivity = startedAt
