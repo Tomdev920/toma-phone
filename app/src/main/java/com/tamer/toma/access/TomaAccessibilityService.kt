@@ -375,6 +375,13 @@ class TomaAccessibilityService : AccessibilityService() {
         return null
     }
 
+    /** الكيبورد مفتوح دلوقتي؟ (نافذة IME نشطة) */
+    fun isImeVisible(): Boolean = runCatching {
+        windows.any {
+            it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.isActive
+        }
+    }.getOrDefault(false)
+
     fun goBack(): Boolean =
         runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)
 

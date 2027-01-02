@@ -35,6 +35,12 @@ object VoiceLoop {
         TomaVoiceService.start(app)
         VoiceController.stopListening()
         VoiceController.stopSpeaking()
+        // الجلسة مفتوحة من الـprewarm: الدوسة بتفتح المايك بس، مفيش فتح جديد
+        if (com.tamer.toma.live.LiveSession.releasePrewarm(app)) {
+            com.tamer.toma.access.BubbleController.clearMicPermission()
+            TomaLog.line("LOOP", "open", "جلسة مفتوحة من الـprewarm | attempt=$attempt")
+            return
+        }
         val err = com.tamer.toma.live.LiveSession.start(app)
         if (err == null) {
             com.tamer.toma.access.BubbleController.clearMicPermission()
