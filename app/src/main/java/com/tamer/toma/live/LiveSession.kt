@@ -49,6 +49,9 @@ object LiveSession {
     private const val MIC_GAIN = 3.0
     /** قمة تعني إنه بيتكلم فعلًا وسط رد تومة. */
     private const val BARGE_PEAK = 4000
+    // أقل قمة تتحسب كلام. تحته = سكوت. مش بوابة: الصوت بيتبعت دايمًا، دي للمعلومة بس.
+    private const val SILENCE_PEAK = 600
+    private const val STREAM_END_SILENCE_MS = 500L
     /** تحت الرقم ده الفريم سكوت مش كلام. */
     /** أقصى عمر للجلسة قبل تدوير هادي. */
     private const val ROTATE_MS = 45_000L
@@ -158,14 +161,12 @@ object LiveSession {
     @Volatile private var sentBytes = 0L
     @Volatile private var sendLoggedAt = 0L
     @Volatile private var sendFirstLogged = false
-    @Volatile private var audioField = true
     @Volatile private var serverContentSeen = 0L
     @Volatile private var scKeysLogged = false
     @Volatile var candidates: List<String> = emptyList()
     @Volatile var candIndex = 0
     @Volatile private var heardText = ""
     @Volatile private var saidText = ""
-    @Volatile private var fieldSwitched = false
     @Volatile private var noReplyLogged = false
     private var aec: android.media.audiofx.AcousticEchoCanceler? = null
     private var ns: android.media.audiofx.NoiseSuppressor? = null
@@ -276,9 +277,7 @@ object LiveSession {
         scKeysLogged = false
         heardText = ""
         saidText = ""
-        fieldSwitched = false
         noReplyLogged = false
-        audioField = true
         micLoggedAt = 0L
         playBytes = 0L
         playLoggedAt = 0L
@@ -528,6 +527,10 @@ object LiveSession {
         )
         readerJob = scope.launch {
             val buf = ByteArray(3200) // ~100ms
+            // VAD هجين: إحنا كمان بنقيس السكوت، ولما يهدا 500ms بعد كلام بنقول للسيرفر
+            // إن الكلام خلص فورًا (audioStreamEnd) بدل ما نستنى سكوته هو. هو الفالبك أب لو إحنا غلطنا.
+            var lastVoiceAt = 0L
+            var streamEndSent = false
             while (isActive && active.get()) {
                 if (!ready) {
                     // لسه مستنيين setupComplete — مش بنبعت حاجة قبلها ومش بنعدّ
@@ -613,16 +616,15 @@ object LiveSession {
                     val blob = JSONObject()
                         .put("mimeType", "audio/pcm;rate=$MIC_RATE")
                         .put("data", b64)
-                    // v1beta بيسمّي الفريم audio (Blob). mediaChunks اسم قديم والسيرفر بيتجاهله بصمت.
+                    // audio بس. mediaChunks مهجور والسيرفر بياخد أول واحد بس ويرمي الباقي.
                     val ri = JSONObject()
-                    if (audioField) ri.put("audio", blob)
-                    else ri.put("mediaChunks", JSONArray().put(blob))
+                    ri.put("audio", blob)
                     val frame = JSONObject().put("realtimeInput", ri)
                     if (!sendFirstLogged) {
                         sendFirstLogged = true
                         TomaLog.line(
                             "LIVE", "send-first",
-                            "field=${if (audioField) "audio" else "mediaChunks"} | len=${frame.toString().length} | " +
+                            "field=audio | len=${frame.toString().length} | " +
                                 frame.toString().take(60)
                         )
                     }
@@ -646,17 +648,22 @@ object LiveSession {
                         }
                         energySeen = true
                         if (peak > armedPeak) armedPeak = peak
-                        // لو بعتنا صوت كفاية والسيرفر لسه ما ردّش بأي serverContent،
-                        // بنجرب اسم الفريم القديم مرة واحدة — مش تخمين، ده قياس.
-                        if (!fieldSwitched && audioField && sentChunks == 60L && serverContentSeen == 0L) {
-                            fieldSwitched = true
-                            audioField = false
-                            TomaLog.line(
-                                "LIVE", "field-switch",
-                                "٦٠ فريم من غير أي serverContent — بجرب mediaChunks | len=${frame.toString().length}"
-                            )
-                        }
                         sentBytes += n.toLong()
+                        // هدوء 500ms بعد كلام = نهاية الدور من عندنا
+                        if (peak > SILENCE_PEAK) {
+                            lastVoiceAt = now
+                            streamEndSent = false
+                        } else if (!streamEndSent && lastVoiceAt > 0 && now - lastVoiceAt >= STREAM_END_SILENCE_MS) {
+                            streamEndSent = true
+                            val se = JSONObject()
+                                .put("realtimeInput", JSONObject().put("audioStreamEnd", true))
+                            if (send(se)) {
+                                TomaLog.line(
+                                    "LIVE", "stream-end",
+                                    "silence=${now - lastVoiceAt}ms | peak=$peak"
+                                )
+                            }
+                        }
                         val n2 = SystemClock.elapsedRealtime()
                         if (sendLoggedAt == 0L) sendLoggedAt = n2
                         if (n2 - sendLoggedAt >= 1000) {
@@ -882,8 +889,6 @@ object LiveSession {
         heardText = ""
         saidText = ""
         noReplyLogged = false
-        fieldSwitched = false
-        audioField = true
         openAt = 0L
         speechEndedAt = 0L
         // أي أداة جاية من الجلسة الميتة بتترمي، مش بتتنفّذ على شاشة اتغيرت
@@ -1046,7 +1051,7 @@ object LiveSession {
                     noReplyLogged = true
                     TomaLog.line(
                         "LIVE", "no-reply",
-                        "sent=$sentChunks | bytes=$sentBytes | serverContent=0 | field=${if (audioField) "audio" else "mediaChunks"} | " +
+                        "sent=$sentChunks | bytes=$sentBytes | serverContent=0 | field=audio | " +
                             "frames=$frames"
                     )
                 }
@@ -1057,7 +1062,7 @@ object LiveSession {
                         .put("mimeType", "audio/pcm;rate=$MIC_RATE")
                         .put("data", Base64.encodeToString(silence, Base64.NO_WRAP))
                     val sRi = JSONObject()
-                    if (audioField) sRi.put("audio", sBlob) else sRi.put("mediaChunks", JSONArray().put(sBlob))
+                    sRi.put("audio", sBlob)
                     send(JSONObject().put("realtimeInput", sRi))
                     TomaLog.line("LIVE", "keepalive", "فريم صامت")
                 }
@@ -1249,10 +1254,6 @@ object LiveSession {
                     LiveSession.useRealtimeConfig = false
                     TomaLog.line("LIVE", "setup-fallback", "no-realtimeInputConfig | رفض: ${msg.take(80)}")
                     LiveSession.appCtx?.let { LiveSession.reopen(it) }
-                }
-                if (audioField && (msg.contains("mediaChunks", true) || msg.contains("realtimeInput", true))) {
-                    audioField = false
-                    TomaLog.line("LIVE", "field-switch", "السيرفر رفض audio — برجع لـmediaChunks")
                 }
             }
             val kind = when {
