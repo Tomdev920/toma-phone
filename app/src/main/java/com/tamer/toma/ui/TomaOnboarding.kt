@@ -70,7 +70,8 @@ fun TomaOnboardingScreen(
         if (step == OnboardingStep.Accessibility && accessibilityOn)
             step = OnboardingStep.Key
     }
-    LaunchedEffect(keySaved) {
+    // step في المفتاح: لو فيه مفتاح محفوظ من الأول، الخطوة بتتخطى أول ما نوصلها
+    LaunchedEffect(step, keySaved) {
         if (step == OnboardingStep.Key && keySaved)
             step = OnboardingStep.Ready
     }
@@ -90,7 +91,13 @@ fun TomaOnboardingScreen(
             if (step == OnboardingStep.Ready) 1.08f else 1f,
             spring(dampingRatio = 0.6f, stiffness = 300f), label = "bubble"
         )
-        Box(Modifier.scale(scale)) { bubble() }
+        // مساحة محفوظة للقطرة: العنوان بينزل تحتها ومابيتغطاش
+        Box(
+            Modifier.fillMaxWidth().height(150.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(Modifier.scale(scale)) { bubble() }
+        }
         if (step == OnboardingStep.Key) ThinkingDots()
 
         Spacer(Modifier.height(36.dp))
@@ -202,7 +209,6 @@ fun TomaOnboardingScreen(
                     if (key.isBlank()) keyError = true
                     else onSaveKey(key)
                 }
-                MandatoryNote()
                 Spacer(Modifier.height(12.dp))
                 }
             }

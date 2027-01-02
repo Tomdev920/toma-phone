@@ -164,7 +164,10 @@ class MainActivity : ComponentActivity() {
         if (Prefs.bubbleOn(this)) {
             TomaAccessibilityService.instance?.let {
                 runCatching {
-                    if (settingsVisible.value) {
+                    if (!com.tamer.toma.ui.OnboardingFlow.done.value) {
+                        // شاشة البداية قدام: مفيش فقاعة عايمة فوقها
+                        com.tamer.toma.access.BubbleController.setVisible(it, false)
+                    } else if (settingsVisible.value) {
                         // الإعدادات قدام: مفيش فقاعة بطل فوق الصفحة
                         com.tamer.toma.access.BubbleController.setVisible(it, false)
                     } else {
@@ -244,6 +247,24 @@ private fun OnboardingHost() {
     ) { granted ->
         TomaLog.line("ONBOARD", "mic", "granted=$granted")
         onboardTick.value = onboardTick.value + 1
+    }
+
+    // الفقاعة العايمة بتختفي طول ما شاشة البداية قدام: القطرة اللي في الشاشة هي الوحيدة
+    LaunchedEffect(Unit) {
+        TomaAccessibilityService.instance?.let {
+            runCatching { com.tamer.toma.access.BubbleController.setVisible(it, false) }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            TomaAccessibilityService.instance?.let {
+                runCatching {
+                    if (Prefs.bubbleOn(ctx)) {
+                        com.tamer.toma.access.BubbleController.setVisible(it, true)
+                    }
+                }
+            }
+        }
     }
 
     val micGranted = remember(tick) {
